@@ -12,40 +12,87 @@
 //! * mDNS: advertises `_sounder._tcp.local.` with TXT `id`, `name`, `proto`, `fp` (cert fingerprint).
 //! * Outbound frames are queued per connection (bounded); slow clients are dropped, never block.
 //! * `GET /health` (plain JSON over the same TLS port) for diagnostics.
+//!
+//! Other behaviour worth knowing when integrating:
+//!
+//! * All [`DeckBackend`] methods run on tokio's blocking pool, never on the async workers.
+//!   Commands of one connection are handled in order (`preview` may run concurrently).
+//! * [`DeckBackend::device_status`] is called with `connected = true` when a device's first
+//!   connection authenticates, with `connected = true, rtt_ms = Some(..)` for each RTT measurement
+//!   (server WebSocket pings every 5 s), and with `connected = false` when its last connection goes.
+//!   Calls are delivered in order from a single queue.
+//! * Idle connections (no frame for 15 s) and [`DeckServer::disconnect_device`] with
+//!   `revoked = false` close with 1000; a full outbound queue closes with 1008; more than 64
+//!   simultaneous connections are refused with 1013.
 
+mod identity;
+mod mdns;
+mod pairing;
+mod protocol;
+mod registry;
+mod routes;
+mod session;
+mod shared;
+mod status;
+
+#[cfg(test)]
+mod tests;
+
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use sounder_model::deck::{ClientMsg, DeckState, ServerMsg};
+use parking_lot::Mutex;
+use sounder_model::deck::{ClientMsg, DeckState, ServerMsg, close_code};
 use sounder_model::{DeviceId, PairingInfo};
+use tokio::task::JoinHandle;
 
+use crate::mdns::{Advertisement, MdnsAdvertiser};
+use crate::pairing::{Pairing, PairingDetails};
+use crate::registry::{CLOSE_NORMAL, Registry};
+use crate::shared::{Shared, Timeouts, now_ms};
+use crate::status::StatusReporter;
+
+/// Why the server could not start.
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
+    /// Filesystem or socket error.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    /// The TLS configuration could not be built.
     #[error("tls error: {0}")]
     Tls(String),
+    /// The certificate could not be generated or loaded.
     #[error("certificate error: {0}")]
     Cert(String),
+    /// The port is taken by another process (or not permitted).
     #[error("port {0} unavailable")]
     PortInUse(u16),
 }
 
+/// Server settings.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
+    /// TCP port to listen on (`0` = any free port; see [`ServerRuntimeInfo::port`]).
     pub port: u16,
     /// Where the TLS identity is stored.
     pub data_dir: PathBuf,
+    /// Server id (`srv_…`), sent in `welcome`/`paired`, the QR code and mDNS.
     pub server_id: String,
+    /// Human-readable server name (mDNS instance name, `welcome`).
     pub server_name: String,
+    /// Desktop app version, sent in `welcome`.
     pub app_version: String,
+    /// Advertise the server over mDNS.
     pub advertise_mdns: bool,
 }
 
 /// What the server needs from the app. Calls are synchronous and must be quick; the server invokes
 /// them from `spawn_blocking` where they may touch disk (preview rendering).
 pub trait DeckBackend: Send + Sync + 'static {
+    /// Whether `token` is the current token of the paired device `device_id`.
     fn verify_device(&self, device_id: &str, token: &str) -> bool;
     /// Register a newly paired device; returns `(device_id, token)`.
     fn register_device(&self, name: &str, platform: &str) -> Result<(DeviceId, String), String>;
@@ -53,6 +100,7 @@ pub trait DeckBackend: Send + Sync + 'static {
     fn device_status(&self, device_id: &str, connected: bool, rtt_ms: Option<u32>);
     /// A full [`ServerMsg::LibrarySnapshot`].
     fn snapshot(&self) -> ServerMsg;
+    /// The current deck state (sent after `welcome` and the snapshot).
     fn state(&self) -> DeckState;
     /// Handle an authenticated command other than hello/pair/ping/requestSnapshot.
     /// Returns an optional direct reply (`queryResult`, `previewData`, `rateLimited`, `error`).
@@ -62,10 +110,15 @@ pub trait DeckBackend: Send + Sync + 'static {
 /// Runtime info used to build `DeckInfo`.
 #[derive(Debug, Clone, Default)]
 pub struct ServerRuntimeInfo {
+    /// The listener is accepting connections.
     pub listening: bool,
+    /// The port actually bound (resolves `ServerConfig::port == 0`).
     pub port: u16,
+    /// Current LAN IPv4 addresses, best first.
     pub addresses: Vec<String>,
+    /// Certificate fingerprint (lowercase hex SHA-256 of the DER).
     pub cert_sha256: String,
+    /// The mDNS service is registered.
     pub mdns_advertising: bool,
     /// (device id, last RTT)
     pub connected: Vec<(DeviceId, Option<u32>)>,
@@ -78,60 +131,233 @@ pub struct DeckServer {
 }
 
 struct Inner {
-    config: ServerConfig,
+    shared: Arc<Shared>,
+    handle: axum_server::Handle<SocketAddr>,
+    serve_task: Mutex<Option<JoinHandle<()>>>,
+    mdns: Mutex<Option<MdnsAdvertiser>>,
+    mdns_advertising: AtomicBool,
+    listening: Arc<AtomicBool>,
+    /// Serializes [`DeckServer::shutdown`]; `true` once it completed.
+    shutdown: tokio::sync::Mutex<bool>,
+}
+
+impl std::fmt::Debug for DeckServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeckServer")
+            .field("port", &self.inner.shared.port)
+            .field("fingerprint", &self.inner.shared.fingerprint)
+            .finish_non_exhaustive()
+    }
 }
 
 impl DeckServer {
     /// Bind `0.0.0.0:<port>`, load/create the certificate, start mDNS. Must be called inside a tokio runtime.
     pub async fn start(config: ServerConfig, backend: Arc<dyn DeckBackend>) -> Result<Self, ServerError> {
-        let _ = backend;
-        Ok(Self { inner: Arc::new(Inner { config }) })
+        Self::start_with(config, backend, Timeouts::default()).await
     }
 
+    /// [`DeckServer::start`] with custom protocol timers (tests use short ones).
+    pub(crate) async fn start_with(
+        config: ServerConfig,
+        backend: Arc<dyn DeckBackend>,
+        timeouts: Timeouts,
+    ) -> Result<Self, ServerError> {
+        let data_dir = config.data_dir.clone();
+        let identity = tokio::task::spawn_blocking(move || identity::load_or_create(&data_dir))
+            .await
+            .map_err(|e| ServerError::Cert(format!("certificate task failed: {e}")))??;
+        let tls = identity::tls_config(&identity)?;
+
+        let listener = bind(config.port)?;
+        let port = listener.local_addr()?.port();
+        let server = axum_server::from_tcp_rustls(listener, axum_server::tls_rustls::RustlsConfig::from_config(tls))?;
+
+        let shared = Arc::new(Shared {
+            status: StatusReporter::spawn(backend.clone()),
+            config,
+            backend,
+            registry: Registry::default(),
+            pairing: Mutex::new(Pairing::default()),
+            timeouts,
+            port,
+            fingerprint: identity.fingerprint,
+        });
+
+        let handle = axum_server::Handle::new();
+        let listening = Arc::new(AtomicBool::new(true));
+        let serve_task = {
+            let app = routes::router(shared.clone());
+            let server = server
+                .handle(handle.clone())
+                // Drop TCP/TLS connections that never send a request.
+                .first_request_timeout(Duration::from_secs(10));
+            let listening = listening.clone();
+            tokio::spawn(async move {
+                if let Err(e) = server.serve(app.into_make_service()).await {
+                    tracing::error!(error = %e, "deck server stopped");
+                }
+                listening.store(false, Ordering::Release);
+            })
+        };
+        tracing::info!(port, fingerprint = %shared.fingerprint, "deck server listening");
+
+        let mdns = if shared.config.advertise_mdns { start_mdns(&shared).await } else { None };
+        Ok(Self {
+            inner: Arc::new(Inner {
+                mdns_advertising: AtomicBool::new(mdns.is_some()),
+                mdns: Mutex::new(mdns),
+                shared,
+                handle,
+                serve_task: Mutex::new(Some(serve_task)),
+                listening,
+                shutdown: tokio::sync::Mutex::new(false),
+            }),
+        })
+    }
+
+    /// The configuration the server was started with (`port` as requested; see
+    /// [`DeckServer::runtime_info`] for the bound port).
     pub fn config(&self) -> &ServerConfig {
-        &self.inner.config
+        &self.inner.shared.config
     }
 
     /// Send to every authenticated connection.
     pub fn broadcast(&self, msg: &ServerMsg) {
-        let _ = msg;
+        self.inner.shared.registry.broadcast(&protocol::encode(msg));
     }
 
+    /// Send to every authenticated connection of `device_id`.
     pub fn send_to(&self, device_id: &str, msg: &ServerMsg) {
-        let _ = (device_id, msg);
+        self.inner.shared.registry.send_to(device_id, &protocol::encode(msg));
     }
 
     /// Open a pairing window (replaces any previous code).
     pub fn begin_pairing(&self, ttl: Duration) -> PairingInfo {
-        let _ = ttl;
-        PairingInfo {
-            code: String::new(),
-            uri: String::new(),
-            qr_svg: String::new(),
-            expires_at: 0,
-            hosts: Vec::new(),
-            port: self.inner.config.port,
-            fingerprint_short: String::new(),
-        }
+        let shared = &self.inner.shared;
+        let code = pairing::generate_code();
+        let ttl = shared.pairing.lock().open(code.clone(), ttl, std::time::Instant::now());
+        let ttl_ms = i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX);
+        tracing::info!(ttl_s = ttl.as_secs(), "deck pairing window opened");
+        pairing::pairing_info(PairingDetails {
+            code,
+            expires_at: now_ms().saturating_add(ttl_ms),
+            hosts: lan_addresses(),
+            port: shared.port,
+            cert_sha256: &shared.fingerprint,
+            server_id: &shared.config.server_id,
+            server_name: &shared.config.server_name,
+        })
     }
 
-    pub fn cancel_pairing(&self) {}
+    /// Close the pairing window, if any.
+    pub fn cancel_pairing(&self) {
+        self.inner.shared.pairing.lock().cancel();
+    }
 
+    /// Whether a pairing code can currently be redeemed.
     pub fn is_pairing(&self) -> bool {
-        false
+        self.inner.shared.pairing.lock().is_open(std::time::Instant::now())
     }
 
     /// Close a device's connections (`revoked = true` sends `revoked` then closes with 4403).
     pub fn disconnect_device(&self, device_id: &str, revoked: bool) {
-        let _ = (device_id, revoked);
+        let registry = &self.inner.shared.registry;
+        let closed = if revoked {
+            registry.close_device(
+                device_id,
+                &[protocol::encode(&ServerMsg::Revoked)],
+                close_code::REVOKED,
+                "revoked",
+            )
+        } else {
+            registry.close_device(device_id, &[], CLOSE_NORMAL, "disconnected")
+        };
+        tracing::info!(device = device_id, revoked, connections = closed, "deck device disconnected by the app");
     }
 
+    /// Current listener, address, certificate and connection details.
     pub fn runtime_info(&self) -> ServerRuntimeInfo {
-        ServerRuntimeInfo { port: self.inner.config.port, ..Default::default() }
+        let shared = &self.inner.shared;
+        ServerRuntimeInfo {
+            listening: self.inner.listening.load(Ordering::Acquire),
+            port: shared.port,
+            addresses: lan_addresses(),
+            cert_sha256: shared.fingerprint.clone(),
+            mdns_advertising: self.inner.mdns_advertising.load(Ordering::Acquire),
+            connected: shared.registry.connected_devices(),
+        }
     }
 
     /// Close all connections with 1001, stop mDNS and the listener.
-    pub async fn shutdown(&self) {}
+    pub async fn shutdown(&self) {
+        let mut done = self.inner.shutdown.lock().await;
+        if *done {
+            return;
+        }
+        let shared = &self.inner.shared;
+        let grace = shared.timeouts.shutdown_grace;
+        tracing::info!("deck server shutting down");
+
+        shared.registry.stop(close_code::GOING_AWAY);
+        shared.pairing.lock().cancel();
+        let mdns = self.inner.mdns.lock().take();
+        if let Some(mdns) = mdns {
+            mdns.stop();
+        }
+        self.inner.mdns_advertising.store(false, Ordering::Release);
+
+        // Stop accepting; plain HTTP requests in flight get a short grace period.
+        self.inner.handle.graceful_shutdown(Some(grace / 2));
+        let serve_task = self.inner.serve_task.lock().take();
+        if let Some(mut task) = serve_task
+            && tokio::time::timeout(grace, &mut task).await.is_err()
+        {
+            self.inner.handle.shutdown();
+            task.abort();
+        }
+        self.inner.listening.store(false, Ordering::Release);
+
+        // WebSocket sessions are not tracked by the HTTP server; wait for their close handshakes.
+        if !shared.registry.wait_empty(grace).await {
+            tracing::warn!(remaining = shared.registry.len(), "deck connections still closing after shutdown");
+        }
+        *done = true;
+    }
+}
+
+/// Bind the listening socket on all IPv4 interfaces.
+fn bind(port: u16) -> Result<std::net::TcpListener, ServerError> {
+    std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied => ServerError::PortInUse(port),
+        _ => ServerError::Io(e),
+    })
+}
+
+/// Current LAN addresses as strings, best first.
+fn lan_addresses() -> Vec<String> {
+    sounder_platform::lan_ipv4_addresses().iter().map(ToString::to_string).collect()
+}
+
+/// Register the mDNS service; failures are logged and leave the server running without it.
+async fn start_mdns(shared: &Shared) -> Option<MdnsAdvertiser> {
+    let ad = Advertisement {
+        server_name: shared.config.server_name.clone(),
+        server_id: shared.config.server_id.clone(),
+        port: shared.port,
+        fingerprint: shared.fingerprint.clone(),
+        addresses: sounder_platform::lan_ipv4_addresses().into_iter().map(std::net::IpAddr::V4).collect(),
+    };
+    match tokio::task::spawn_blocking(move || MdnsAdvertiser::start(&ad)).await {
+        Ok(Ok(advertiser)) => Some(advertiser),
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "mDNS advertising unavailable");
+            None
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "mDNS advertising task failed");
+            None
+        }
+    }
 }
 
 /// SHA-256 (lowercase hex) of a DER certificate — the value the phone pins.
