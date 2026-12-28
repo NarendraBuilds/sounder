@@ -10,7 +10,7 @@ use super::{AppCore, CoreError, CoreResult, MacroRun};
 use crate::conflicts::{check_conflicts, probe_targets};
 use crate::hotkeys::HotkeyHandler;
 use crate::hotkeys::bindings::SystemAction;
-use crate::hotkeys::macros::{played_clip_ids, run_macro};
+use crate::hotkeys::macros::{StartedClips, has_play_steps, played_clip_ids, run_macro};
 use crate::hotkeys::validate::normalize_hotkey;
 
 impl AppCore {
@@ -91,34 +91,40 @@ impl HotkeyHandler for AppCore {
         let Some(me) = self.arc() else { return };
         let token = self.macros.token();
         let label = format!("{hotkey_id} ({name})");
+        let started = StartedClips::default();
+        let picks = started.clone();
         let task = self.rt.spawn(async move {
-            let outcome = run_macro(me, steps, token).await;
+            let outcome = run_macro(me, steps, token, picks).await;
             tracing::debug!("macro {label}: {outcome:?}");
         });
         let seq = self.macro_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        self.macro_runs.lock().insert(hotkey_id.to_string(), MacroRun { seq, task: Some(task) });
+        self.macro_runs.lock().insert(hotkey_id.to_string(), MacroRun { seq, task: Some(task), started });
     }
 
     fn macro_released(&self, hotkey_id: &str, steps: &[MacroStep]) {
-        let clips = played_clip_ids(steps);
-        if clips.is_empty() {
+        if !has_play_steps(steps) {
             return;
         }
-        for clip_id in &clips {
+        let clips = played_clip_ids(steps);
+        let (picked, pending) = match self.macro_runs.lock().get_mut(hotkey_id) {
+            Some(run) => (run.started.lock().clone(), run.task.take().map(|t| (run.seq, t, run.started.clone()))),
+            None => (Vec::new(), None),
+        };
+        for clip_id in clips.iter().chain(&picked) {
             self.release_clip(clip_id);
         }
-        // Plays still in flight start after this release; release them once the run is done,
-        // unless the hotkey was pressed again meanwhile.
-        let pending = self.macro_runs.lock().get_mut(hotkey_id).and_then(|run| run.task.take().map(|t| (run.seq, t)));
-        let (Some((seq, task)), Some(me)) = (pending, self.arc()) else { return };
+        // Plays still in flight (a `PlayRandom` may not have picked yet) start after this
+        // release; release them once the run is done, unless the hotkey was pressed again.
+        let (Some((seq, task, started)), Some(me)) = (pending, self.arc()) else { return };
         let hotkey_id = hotkey_id.to_string();
         self.rt.spawn(async move {
             let _ = task.await;
             let latest = me.macro_runs.lock().get(&hotkey_id).map(|run| run.seq);
             if latest == Some(seq) {
                 me.macro_runs.lock().remove(&hotkey_id);
+                let picked = started.lock().clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    for clip_id in &clips {
+                    for clip_id in clips.iter().chain(&picked) {
                         me.release_clip(clip_id);
                     }
                 })

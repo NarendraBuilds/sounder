@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use sounder_engine::{PlayRequest, Route, VolumeTarget};
 use sounder_model::deck::ServerMsg;
-use sounder_model::{OverlapPolicy, PlayOutcome, PlaybackMode, PlaybackState, ToastLevel};
+use sounder_model::{ClipId, OverlapPolicy, PlayOutcome, PlaybackMode, PlaybackState, ToastLevel};
 
 use super::{AppCore, CoreError, CoreResult};
 use crate::hotkeys::macros::MacroTarget;
@@ -96,8 +96,9 @@ impl AppCore {
         };
         match self.engine.play(request) {
             Ok(voice_id) => {
-                if let Err(e) = self.library.record_play(clip_id) {
-                    tracing::debug!("record_play {clip_id}: {e}");
+                match self.library.record_play(clip_id) {
+                    Ok(()) => self.note_play(clip_id, clip.play_count == 0),
+                    Err(e) => tracing::debug!("record_play {clip_id}: {e}"),
                 }
                 if hold {
                     let stop_now = {
@@ -173,14 +174,14 @@ impl AppCore {
         self.holds.lock().clips.remove(clip_id);
     }
 
-    /// Play a random visible clip of a collection.
-    pub fn play_random(&self, collection_id: &str, origin: Origin) -> CoreResult<PlayOutcome> {
-        let ids = self.library.collection_clip_ids(&collection_id.to_string(), &self.visibility())?;
+    /// A random visible clip of a collection (what a `PlayRandom` step plays).
+    pub fn random_clip(&self, collection_id: &str) -> CoreResult<ClipId> {
+        let mut ids = self.library.collection_clip_ids(&collection_id.to_string(), &self.visibility())?;
         if ids.is_empty() {
             return Err(CoreError::Invalid("That collection has no playable clips.".into()));
         }
         let index = (uuid::Uuid::new_v4().as_u128() % ids.len() as u128) as usize;
-        self.play(&ids[index], origin)
+        Ok(ids.swap_remove(index))
     }
 
     /// Forget a voice that ended.
@@ -240,9 +241,18 @@ impl MacroTarget for AppCore {
         AppCore::stop_clip(self, clip_id);
     }
 
-    fn play_random(&self, collection_id: &str, guarded: bool) {
-        let outcome = AppCore::play_random(self, collection_id, origin_for(guarded));
-        self.report_play(outcome);
+    fn play_random(&self, collection_id: &str, guarded: bool) -> Option<String> {
+        match self.random_clip(collection_id) {
+            Ok(clip_id) => {
+                let outcome = self.play(&clip_id, origin_for(guarded));
+                self.report_play(outcome);
+                Some(clip_id)
+            }
+            Err(e) => {
+                self.report_play(Err(e));
+                None
+            }
+        }
     }
 
     fn stop_all_clips(&self) {
