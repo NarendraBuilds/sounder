@@ -42,12 +42,14 @@ VoiceMeeter or any other virtual cable also works. Sounder detects common ones a
 
 The onboarding wizard walks you through each step:
 
-1. **Microphone:** pick your real mic. Use a headset: laptop fans are loud and v1.0 has no echo cancellation.
-2. **Virtual mic output:** select **CABLE Input (VB-Audio Virtual Cable)**. Sounder suggests it if found.
-3. **Monitor:** pick your headphones if you want to hear your clips or your own processed voice.
-4. **Voice preset:** try a few and use *hold to compare* to hear before/after.
-5. **Push-to-talk:** pick a key not bound in your game, e.g. `Mouse4`.
-6. **Phone:** optionally pair Sounder Deck (see §3).
+1. **Set up the virtual mic:** Sounder checks for VB-Cable (or another virtual cable) and selects **CABLE Input (VB-Audio Virtual
+   Cable)** as its output. If none is found it links to the download.
+2. **Pick your mic and headphones:** your real mic, plus the headphones you want to hear clips (and optionally your own processed
+   voice) on. Use a headset: laptop fans are loud and v1.0 has no echo cancellation.
+3. **Set up your game:** the in-game settings from §1.3.
+4. **Choose a voice:** try a few presets and use **Hold to compare (A/B)** to hear before/after.
+5. **Push-to-talk:** pick a key not bound in your game, e.g. `Mouse4`, or use voice activation.
+6. **Pair your phone (optional):** see §3.
 
 ### 1.3 Valorant
 
@@ -115,8 +117,8 @@ CI builds the Windows installer and the debug APK on every push (see `.github/wo
 ## 3. Pair your phone
 
 1. On the PC: **Deck → Pair a phone**. A QR code and an 8-character code appear for 5 minutes.
-2. On the phone: open **Sounder Deck → Add PC → Scan QR**. Alternatively, choose **Enter manually**, type the host, port and code,
-   and confirm the fingerprint matches the one on the PC.
+2. On the phone: open **Sounder Deck → Scan QR code**. Alternatively, choose **Enter code manually**, type the host, port and
+   pairing code, and confirm the fingerprint matches the one on the PC.
 3. The first time, Windows Firewall asks whether Sounder may communicate on networks. Allow **Private networks**. If your Wi-Fi
    is marked *Public* (Windows 11's default for new networks), switch it to Private under
    *Settings → Network & internet → Wi-Fi → (your network) → Network profile type*.
@@ -134,14 +136,15 @@ Hotspot (the phone joins the PC), or USB: `adb reverse tcp:47820 tcp:47820`, the
 - **Starter pack:** about 20 original, procedurally generated CC0 sound effects are installed on first run.
 - **Drag and drop** audio files (wav, mp3, flac, ogg/vorbis, m4a/aac) onto the library. Sounder trims silence, normalizes
   loudness and auto-tags clips (meme type, Valorant agent / line type, …). Edits are non-destructive.
-- **Explore tab:**
+- **Explore view:**
+  - **URL import** (the box at the top): paste a Myinstants, YouTube, TikTok, Reddit or X link. Sounder downloads `yt-dlp` on
+    request. Install `ffmpeg` for best format support: Opus/WebM audio needs ffmpeg.
   - **Trending:** a curated list of well-known meme audio, linking to the source page.
   - **Freesound:** search CC-licensed sounds. Add your free API key from <https://freesound.org/apiv2/apply> in *Settings →
-    Integrations*. Attribution is stored with each clip.
-  - **URL import:** paste a Myinstants, YouTube, TikTok, Reddit or X link. Sounder downloads `yt-dlp` on request. Install `ffmpeg`
-    for best format support: Opus/WebM audio needs ffmpeg.
-  - **Valorant:** browse agents by role and jump to your clips for that agent. Riot does not provide an API for voice lines, so
-    you import those yourself.
+    Integrations*. Attribution is stored with each clip (see **Credits**).
+  - **VALORANT agents:** browse agents by role and jump to your clips for that agent. Riot does not provide an API for voice
+    lines, so you import those yourself.
+  - **Sources & tools:** every meme / Valorant source Sounder knows about, and the optional tools (yt-dlp, ffmpeg, whisper).
 - **Packs:** select clips → *Export pack* writes a `.sounderpack` file you can share. Import with drag and drop.
 
 **Rights:** imported audio is for personal use. Sounder never hosts or redistributes third-party audio. Respect each source's terms
