@@ -13,14 +13,14 @@ use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use sounder_model::deck::{ClientMsg, ErrorCode, ServerMsg, close_code};
-use sounder_model::{DECK_PROTOCOL_VERSION, DeviceId};
+use sounder_model::{ClipId, DECK_PROTOCOL_VERSION, DeviceId};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::pairing::PairOutcome;
 use crate::protocol::{self, Incoming};
-use crate::registry::{CLOSE_INTERNAL, CLOSE_NORMAL, CLOSE_TRY_AGAIN, Conn, InsertError, Outbound};
+use crate::registry::{AuthRefused, CLOSE_INTERNAL, CLOSE_NORMAL, CLOSE_TRY_AGAIN, Conn, InsertError, Outbound};
 use crate::shared::{Shared, now_ms};
 
 /// `preview` requests rendered concurrently per connection; further ones are handled in line.
@@ -29,6 +29,8 @@ const MAX_CONCURRENT_PREVIEWS: usize = 2;
 const MAX_LABEL_CHARS: usize = 64;
 /// Pong replies slower than this are ignored (stale or bogus payloads).
 const MAX_RTT: Duration = Duration::from_secs(60);
+/// Most clips remembered as pressed per connection (more than any number of fingers).
+const MAX_PRESSED: usize = 32;
 
 /// Serve one upgraded WebSocket until it closes.
 pub(crate) async fn run(socket: WebSocket, shared: Arc<Shared>) {
@@ -52,6 +54,7 @@ pub(crate) async fn run(socket: WebSocket, shared: Arc<Shared>) {
         conn,
         device_id: None,
         previews: Arc::new(Semaphore::new(MAX_CONCURRENT_PREVIEWS)),
+        pressed: Vec::new(),
     };
     let mut io = Io { stream, writer, writer_done: false, peer_closed: false };
     session.read_loop(&mut io).await;
@@ -113,6 +116,8 @@ struct Session {
     /// Set once `hello`/`pair` succeeded.
     device_id: Option<DeviceId>,
     previews: Arc<Semaphore>,
+    /// Clips played and not yet released or stopped on this connection, oldest first.
+    pressed: Vec<ClipId>,
 }
 
 impl Session {
@@ -305,19 +310,21 @@ impl Session {
     /// Send `welcome`, `librarySnapshot`, `state`, then start receiving broadcasts.
     async fn authenticated(&mut self, device_id: DeviceId) {
         let config = &self.shared.config;
-        self.reply(&ServerMsg::Welcome {
+        let welcome = protocol::encode(&ServerMsg::Welcome {
             server_id: config.server_id.clone(),
             server_name: config.server_name.clone(),
             proto: DECK_PROTOCOL_VERSION,
             app_version: config.app_version.clone(),
             device_id: device_id.clone(),
         });
+        // Broadcasts made while the snapshot is built are held back and sent right after it.
+        self.conn.begin_auth();
         let backend = self.shared.backend.clone();
         let initial = tokio::task::spawn_blocking(move || {
             [protocol::encode(&backend.snapshot()), protocol::encode(&ServerMsg::State(backend.state()))]
         })
         .await;
-        let frames = match initial {
+        let [snapshot, state] = match initial {
             Ok(frames) => frames,
             Err(e) => {
                 tracing::error!(error = %e, "DeckBackend::snapshot/state failed");
@@ -325,12 +332,37 @@ impl Session {
             }
         };
         // Queued under the registry lock so that no broadcast can overtake the snapshot.
-        if let Some(first) = self.shared.registry.authenticate(&self.conn, &device_id, &frames) {
-            if first {
-                self.shared.status.connected(&device_id);
+        match self.shared.registry.authenticate(&self.conn, &device_id, &[welcome, snapshot, state]) {
+            Ok(first) => {
+                if first {
+                    self.shared.status.connected(&device_id);
+                }
+                tracing::info!(conn = self.conn.id(), device = %device_id, "deck authenticated");
+                self.device_id = Some(device_id);
             }
-            tracing::info!(conn = self.conn.id(), device = %device_id, "deck authenticated");
-            self.device_id = Some(device_id);
+            Err(AuthRefused::Revoked) => {
+                // Revoked while its token was being checked.
+                tracing::info!(conn = self.conn.id(), device = %device_id, "revoked deck refused");
+                self.conn.close_after(&[protocol::encode(&ServerMsg::Revoked)], close_code::REVOKED, "revoked");
+            }
+            Err(AuthRefused::Closed) => {}
+        }
+    }
+
+    /// Remember which clips this connection holds down, so they can be released if it drops.
+    fn track_press(&mut self, msg: &ClientMsg) {
+        match msg {
+            ClientMsg::Play { clip_id } => {
+                if !self.pressed.contains(clip_id) {
+                    if self.pressed.len() >= MAX_PRESSED {
+                        self.pressed.remove(0);
+                    }
+                    self.pressed.push(clip_id.clone());
+                }
+            }
+            ClientMsg::Release { clip_id } | ClientMsg::Stop { clip_id } => self.pressed.retain(|c| c != clip_id),
+            ClientMsg::StopAll | ClientMsg::Panic => self.pressed.clear(),
+            _ => {}
         }
     }
 
@@ -374,7 +406,10 @@ impl Session {
                     Err(_) => job.await,
                 }
             }
-            msg => dispatch(self.shared.clone(), self.conn.clone(), device_id.to_owned(), msg).await,
+            msg => {
+                self.track_press(&msg);
+                dispatch(self.shared.clone(), self.conn.clone(), device_id.to_owned(), msg).await;
+            }
         }
     }
 
@@ -404,13 +439,22 @@ impl Session {
     }
 
     /// Finish the close handshake (bounded by the close grace period) and unregister.
-    async fn wind_down(self, mut io: Io) {
+    async fn wind_down(mut self, mut io: Io) {
         let grace = self.shared.timeouts.close_grace;
         // No-op if a close is already in progress (its frames are still flushed).
         self.conn.kill(CLOSE_NORMAL);
         if let Some(device_id) = self.shared.registry.release_device(&self.conn) {
             tracing::info!(conn = self.conn.id(), device = %device_id, "deck device disconnected");
             self.shared.status.disconnected(&device_id, self.conn.rtt_ms());
+        }
+        // A finger still on a hold-to-play tile can no longer send its release.
+        if let Some(device_id) = self.device_id.take()
+            && !self.pressed.is_empty()
+        {
+            let backend = self.shared.backend.clone();
+            let clip_ids = std::mem::take(&mut self.pressed);
+            tracing::debug!(conn = self.conn.id(), device = %device_id, clips = clip_ids.len(), "releasing pressed clips");
+            tokio::task::spawn_blocking(move || backend.release_pressed(&device_id, clip_ids));
         }
         if !io.writer_done && tokio::time::timeout(grace, &mut io.writer).await.is_err() {
             tracing::debug!(conn = self.conn.id(), "deck client not reading; dropping the connection");

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 
 use crate::pairing::Pairing;
 use crate::registry::Registry;
@@ -25,6 +25,8 @@ pub(crate) struct Timeouts {
     pub close_grace: Duration,
     /// How long [`crate::DeckServer::shutdown`] waits for connections to finish.
     pub shutdown_grace: Duration,
+    /// How often the LAN addresses and the network profile are read again.
+    pub network_poll: Duration,
 }
 
 impl Default for Timeouts {
@@ -35,6 +37,26 @@ impl Default for Timeouts {
             ping_interval: Duration::from_secs(5),
             close_grace: Duration::from_secs(1),
             shutdown_grace: Duration::from_secs(3),
+            network_poll: Duration::from_secs(5),
+        }
+    }
+}
+
+/// The host's network as last read (see [`crate::DeckServer::runtime_info`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct NetworkInfo {
+    /// LAN IPv4 addresses, best first.
+    pub addresses: Vec<String>,
+    /// Windows reports a connected LAN network as Public; `None` if unknown (other OSes).
+    pub public_network: Option<bool>,
+}
+
+impl NetworkInfo {
+    /// Read the current values. Blocking (the network profile goes through COM on Windows).
+    pub fn probe() -> Self {
+        Self {
+            addresses: sounder_platform::lan_ipv4_addresses().iter().map(ToString::to_string).collect(),
+            public_network: sounder_platform::public_network_connected(),
         }
     }
 }
@@ -57,6 +79,20 @@ pub(crate) struct Shared {
     pub port: u16,
     /// Certificate fingerprint (lowercase hex SHA-256).
     pub fingerprint: String,
+    /// The host's network, refreshed every [`Timeouts::network_poll`].
+    pub network: RwLock<NetworkInfo>,
+}
+
+impl Shared {
+    /// Store a fresh [`NetworkInfo`]; returns whether it differs from the previous one.
+    pub fn set_network(&self, info: NetworkInfo) -> bool {
+        let mut network = self.network.write();
+        if *network == info {
+            return false;
+        }
+        *network = info;
+        true
+    }
 }
 
 /// Current wall-clock time as Unix epoch milliseconds (0 if the clock is before 1970).

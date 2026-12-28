@@ -120,8 +120,8 @@ CI builds the Windows installer and the debug APK on every push (see `.github/wo
 2. On the phone: open **Sounder Deck → Scan QR code**. Alternatively, choose **Enter code manually**, type the host, port and
    pairing code, and confirm the fingerprint matches the one on the PC.
 3. The first time, Windows Firewall asks whether Sounder may communicate on networks. Allow **Private networks**. If your Wi-Fi
-   is marked *Public* (Windows 11's default for new networks), switch it to Private under
-   *Settings → Network & internet → Wi-Fi → (your network) → Network profile type*.
+   is marked *Public* (Windows 11's default for new networks), the pairing screen warns you. Switch it to Private under
+   *Settings → Network & internet → Wi-Fi/Ethernet → your network → Network profile type → Private*.
 
 The connection uses TLS with a self-signed certificate that the phone pins by fingerprint, plus a per-phone token. You can revoke
 a phone from **Deck → Paired devices**.

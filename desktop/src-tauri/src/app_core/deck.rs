@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use parking_lot::{Mutex, RwLock};
 use sounder_model::deck::{ClientMsg, DeckState, ErrorCode, ServerMsg};
-use sounder_model::{DeckInfo, DeviceId, PairingInfo, PlayOutcome, Settings, ToastLevel};
+use sounder_model::{ClipId, DeckInfo, DeviceId, PairingInfo, PlayOutcome, Settings, ToastLevel};
 use sounder_server::{DeckBackend, DeckServer, ServerConfig};
 
 use super::{AppCore, CoreError, CoreResult, now_ms};
@@ -291,7 +291,9 @@ impl AppCore {
         self.deck.pairing_open()
     }
 
-    /// Revoke a paired device: disconnect it and forget its token.
+    /// Revoke a paired device: disconnect it and forget its token. The server refuses the device
+    /// from the moment it is told, so a `hello` whose token was checked just before the token is
+    /// deleted still can't open a session.
     pub async fn revoke_device(&self, device_id: &str) -> CoreResult<()> {
         let server = self.deck.server.read().clone();
         if let Some(server) = server {
@@ -478,6 +480,20 @@ impl DeckBackend for DeckBridge {
         match self.core() {
             Some(core) => core.handle_deck_msg(device_id, msg),
             None => Some(deck_error(ErrorCode::Internal, "Sounder is shutting down", None)),
+        }
+    }
+
+    fn release_pressed(&self, device_id: &str, clip_ids: Vec<ClipId>) {
+        if let Some(core) = self.core() {
+            tracing::debug!(device = device_id, clips = clip_ids.len(), "deck dropped; releasing held clips");
+            core.release_held_clips(&clip_ids);
+        }
+    }
+
+    fn network_changed(&self) {
+        // The deck section of the app state shows the addresses and the network profile.
+        if let Some(core) = self.core() {
+            core.emit_state();
         }
     }
 }

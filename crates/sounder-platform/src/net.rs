@@ -129,6 +129,146 @@ fn is_virtual_adapter(name: &str, mac: Option<[u8; 6]>) -> bool {
     }
 }
 
+/// Whether the deck should be advertised on an adapter called `name` that has the address `ip`.
+/// The address must be usable, outside the CGNAT (Tailscale) range, and the adapter must not look
+/// virtual by its name. Unlike [`lan_ipv4_addresses`] it does not look up the MAC address, so it is
+/// cheap enough to call for every interface on each mDNS address check.
+pub fn is_lan_interface(name: &str, ip: Ipv4Addr) -> bool {
+    is_usable(ip) && !is_cgnat(ip) && !is_virtual_adapter(name, None)
+}
+
+/// Whether Windows treats the PC's LAN network as Public. On a Public network the firewall's
+/// default rules block incoming connections, including the phone's. Only the networks of
+/// adapters that look physical count, because Hyper-V and WSL switches always show up as
+/// Public "Unidentified network"s. If no physical adapter is connected, any connected
+/// network counts.
+///
+/// Blocking: it asks the Network List Manager over COM, which it initializes on the calling
+/// thread. Call it from a blocking thread, not an async worker. Returns `None` when Windows
+/// can't tell, and always on other OSes.
+pub fn public_network_connected() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        win::public_network_connected()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// One connected network connection as Windows reports it.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy)]
+struct NetConnection {
+    /// The connection belongs to an adapter that looks physical (see [`is_virtual_adapter`]).
+    lan_adapter: bool,
+    /// Its network's profile is Public.
+    public: bool,
+}
+
+/// The physical adapters' networks decide. Only when none of them is connected does any
+/// connected network count.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn any_public(connections: &[NetConnection]) -> bool {
+    if connections.iter().any(|c| c.lan_adapter) {
+        connections.iter().any(|c| c.lan_adapter && c.public)
+    } else {
+        connections.iter().any(|c| c.public)
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::Networking::NetworkListManager::{
+        INetworkConnection, INetworkListManager, NLM_NETWORK_CATEGORY_PUBLIC, NetworkListManager,
+    };
+    use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+    use windows::core::GUID;
+
+    use super::{NetConnection, any_public, is_cgnat, is_usable, is_virtual_adapter};
+
+    /// Balances a successful `CoInitializeEx` when dropped.
+    struct ComGuard;
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            // SAFETY: only created after `CoInitializeEx` succeeded on this thread.
+            unsafe { CoUninitialize() }
+        }
+    }
+
+    /// Adapter ids (`{GUID}`) of the up, physical adapters with a usable IPv4 address.
+    fn lan_adapter_ids() -> Vec<GUID> {
+        let interfaces = match if_addrs::get_if_addrs() {
+            Ok(list) => list,
+            Err(e) => {
+                tracing::debug!("listing network interfaces failed: {e}");
+                return Vec::new();
+            }
+        };
+        interfaces
+            .iter()
+            .filter(|i| i.is_oper_up() && !i.is_p2p())
+            .filter(|i| match &i.addr {
+                if_addrs::IfAddr::V4(v4) => {
+                    is_usable(v4.ip) && !is_cgnat(v4.ip) && !is_virtual_adapter(&i.name, i.mac_addr().map(|m| m.0))
+                }
+                if_addrs::IfAddr::V6(_) => false,
+            })
+            .filter_map(|i| GUID::try_from(i.adapter_name.trim_matches(['{', '}'])).ok())
+            .collect()
+    }
+
+    fn describe(connection: &INetworkConnection, lan: &[GUID]) -> Option<NetConnection> {
+        // SAFETY: COM calls on a live interface pointer; every out-value is owned by the wrapper.
+        unsafe {
+            if !connection.IsConnected().ok()?.as_bool() {
+                return None;
+            }
+            let public = connection.GetNetwork().and_then(|n| n.GetCategory()).ok()? == NLM_NETWORK_CATEGORY_PUBLIC;
+            let lan_adapter = connection.GetAdapterId().is_ok_and(|id| lan.contains(&id));
+            Some(NetConnection { lan_adapter, public })
+        }
+    }
+
+    pub(super) fn public_network_connected() -> Option<bool> {
+        let lan = lan_adapter_ids();
+        // SAFETY: COM is initialized for this thread before any COM call and uninitialized
+        // (by `_com`, declared first so it is dropped last) after every interface is released.
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+            // RPC_E_CHANGED_MODE: the thread already has a single-threaded apartment; COM works,
+            // but that initialization is not ours to undo.
+            if hr.is_err() && hr != RPC_E_CHANGED_MODE {
+                tracing::debug!("CoInitializeEx failed: {hr:?}");
+                return None;
+            }
+            let _com = hr.is_ok().then_some(ComGuard);
+            let manager: INetworkListManager = match CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL) {
+                Ok(manager) => manager,
+                Err(e) => {
+                    tracing::debug!("Network List Manager unavailable: {e}");
+                    return None;
+                }
+            };
+            let connections = manager.GetNetworkConnections().ok()?;
+            let mut seen = Vec::new();
+            loop {
+                let mut slot = [None];
+                let mut fetched = 0u32;
+                if connections.Next(&mut slot, Some(&mut fetched)).is_err() || fetched == 0 {
+                    break;
+                }
+                let Some(connection) = slot[0].take() else { break };
+                seen.extend(describe(&connection, &lan));
+            }
+            Some(any_public(&seen))
+        }
+    }
+}
+
 /// Human-readable computer name (used as the default deck server name).
 /// `hostname` first, then `%COMPUTERNAME%` (Windows) / `$HOSTNAME`; a `.local` suffix is
 /// stripped; falls back to `"Sounder PC"`.
@@ -267,6 +407,43 @@ mod tests {
         assert_eq!(clean_name("localhost"), None);
         assert_eq!(clean_name(".local"), None);
         assert!(!computer_name().is_empty());
+    }
+
+    #[test]
+    fn lan_interfaces_exclude_virtual_and_unusable() {
+        assert!(is_lan_interface("Wi-Fi", Ipv4Addr::new(192, 168, 1, 23)));
+        assert!(is_lan_interface("en0", Ipv4Addr::new(10, 0, 0, 7)));
+        for (name, ip) in [
+            ("vEthernet (WSL)", [172, 29, 0, 1]),
+            ("VirtualBox Host-Only Network", [192, 168, 56, 1]),
+            ("docker0", [172, 17, 0, 1]),
+            ("Ethernet", [100, 101, 102, 103]),
+            ("Wi-Fi", [169, 254, 3, 4]),
+            ("Loopback Pseudo-Interface 1", [127, 0, 0, 1]),
+        ] {
+            assert!(!is_lan_interface(name, Ipv4Addr::from(ip)), "{name} {ip:?}");
+        }
+    }
+
+    #[test]
+    fn physical_networks_decide_the_public_profile() {
+        let conn = |lan_adapter, public| NetConnection { lan_adapter, public };
+        // Wi-Fi is Private; the Public "Unidentified network" of a Hyper-V switch does not count.
+        assert!(!any_public(&[conn(true, false), conn(false, true)]));
+        assert!(any_public(&[conn(true, true), conn(false, false)]));
+        // Ethernet Private, Wi-Fi Public: the phone on that Wi-Fi is blocked.
+        assert!(any_public(&[conn(true, false), conn(true, true)]));
+        // No physical adapter could be matched: any Public network counts.
+        assert!(any_public(&[conn(false, true)]));
+        assert!(!any_public(&[conn(false, false)]));
+        assert!(!any_public(&[]));
+    }
+
+    #[test]
+    fn public_network_is_unknown_off_windows() {
+        if !cfg!(windows) {
+            assert_eq!(public_network_connected(), None);
+        }
     }
 
     #[test]

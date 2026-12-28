@@ -13,6 +13,8 @@ TypeScript renderings of the same types are in `desktop/src/bindings/DeckClientM
   * `name`: server name
   * `proto`: protocol version (`1`)
   * `fp`: the first 16 hex chars of the certificate SHA-256, for display only.
+* The service is announced on the desktop's LAN IPv4 adapters only (no VPN, CGNAT or virtual adapters). Its
+  addresses follow the adapters: when DHCP or a network switch changes them, the desktop re-announces within a few seconds.
 * Discovery is a convenience only. Pairing always uses the QR code or manual code, which carries the full fingerprint.
 * Some routers block multicast. The phone must also accept manual `host:port` entry. The default port is **47820**.
 
@@ -39,7 +41,9 @@ TypeScript renderings of the same types are in `desktop/src/bindings/DeckClientM
    * The host list and port, for manual entry.
 2. The phone scans the QR, or the user enters host, port and code by hand. With manual entry there is no fingerprint,
    so the phone shows the server's fingerprint on first connect and asks the user to confirm it against
-   `fingerprint_short` on the desktop (trust on first use).
+   `fingerprint_short` on the desktop (trust on first use). `fingerprint_short` is the first 8 hex chars of the
+   fingerprint, uppercase and grouped in fours (`AB12 CD34`), exactly as the phone shows them.
+   If the desktop's addresses change while the window is open, it starts a new window with a new QR code and code.
 3. The phone tries each host in order and connects to the first that answers. It then sends:
    ```json
    {"op":"pair","pairingCode":"ABCD2345","deviceName":"Pixel 8","platform":"android 15","proto":1,"appVersion":"1.0.0"}
@@ -66,6 +70,11 @@ The first client message must be `hello` or `pair`, and it must arrive within 5 
   2. `librarySnapshot`
   3. `state`
 
+  Broadcasts produced while the token was being checked (`playback`, `libraryDelta`, `state`, …) are not lost.
+  They follow these three frames, so nothing reaches the client before its snapshot.
+* A device revoked on the desktop while its `hello` is being checked gets `revoked` and close 4403, the same as a
+  revoked device that was already connected.
+
 ### Library sync
 
 * `librarySnapshot{version, clips, pages, presets, taxonomy}` is the full state. The client replaces everything it holds.
@@ -82,7 +91,7 @@ The first client message must be `hello` or `pair`, and it must arrive within 5 
 |---|---|---|
 | `ping` | `ts` (client ms) | answered by `pong{ts, serverTs}`; RTT = now − ts |
 | `play` | `clipId` | Result arrives as `playback` events, or as `rateLimited`/`error`. For `holdToPlay` clips the client must send `release` on finger up. |
-| `release` | `clipId` | |
+| `release` | `clipId` | If the connection drops while a `holdToPlay` clip is still held, the server releases it. |
 | `stop` | `clipId` | |
 | `stopAll` | | |
 | `panic` | | stops everything and bypasses FX (same as the desktop panic hotkey) |

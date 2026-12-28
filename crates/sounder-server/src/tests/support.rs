@@ -37,6 +37,8 @@ pub(crate) fn test_timeouts() -> Timeouts {
         ping_interval: Duration::from_millis(100),
         close_grace: Duration::from_millis(300),
         shutdown_grace: Duration::from_secs(2),
+        // Tests drive `watch_network` with a fake probe; the real one stays out of the way.
+        network_poll: Duration::from_secs(600),
     }
 }
 
@@ -56,9 +58,20 @@ pub(crate) struct FakeBackend {
     pub handled: Mutex<Vec<(DeviceId, ClientMsg)>>,
     /// Bumped by every `snapshot` call.
     pub snapshots: AtomicU32,
+    /// When set, `snapshot` blocks until a value is sent (or the sender is dropped).
+    pub snapshot_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// Bumped by every `network_changed` call.
+    pub network_changes: AtomicU32,
 }
 
 impl FakeBackend {
+    /// Make the next `snapshot` call wait until the returned sender sends or is dropped.
+    pub(crate) fn hold_snapshot(&self) -> std::sync::mpsc::Sender<()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        *self.snapshot_gate.lock() = Some(rx);
+        tx
+    }
+
     /// Pretend `device_id` was paired earlier with `token`.
     pub(crate) fn add_device(&self, device_id: &str, token: &str) {
         self.devices.lock().insert(device_id.to_owned(), token.to_owned());
@@ -112,6 +125,10 @@ impl DeckBackend for FakeBackend {
 
     fn snapshot(&self) -> ServerMsg {
         let version = u64::from(self.snapshots.fetch_add(1, Ordering::Relaxed)) + 42;
+        let gate = self.snapshot_gate.lock().take();
+        if let Some(gate) = gate {
+            let _ = gate.recv_timeout(RECV_TIMEOUT);
+        }
         ServerMsg::LibrarySnapshot { version, clips: vec![], pages: vec![], presets: vec![], taxonomy: vec![] }
     }
 
@@ -127,6 +144,10 @@ impl DeckBackend for FakeBackend {
             }
             _ => None,
         }
+    }
+
+    fn network_changed(&self) {
+        self.network_changes.fetch_add(1, Ordering::Relaxed);
     }
 }
 

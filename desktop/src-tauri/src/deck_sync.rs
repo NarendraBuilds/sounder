@@ -115,6 +115,7 @@ pub fn deck_info(input: DeckInfoInput<'_>) -> DeckInfo {
             server_id: input.server_id.to_string(),
             server_name: input.server_name.to_string(),
             addresses: if rt.addresses.is_empty() { input.fallback_addresses } else { rt.addresses.clone() },
+            public_network: rt.public_network == Some(true),
             cert_sha256: if rt.cert_sha256.is_empty() { input.cert_sha256.to_string() } else { rt.cert_sha256.clone() },
             paired_devices: input.devices,
             mdns_advertising: rt.mdns_advertising,
@@ -126,6 +127,8 @@ pub fn deck_info(input: DeckInfoInput<'_>) -> DeckInfo {
             server_id: input.server_id.to_string(),
             server_name: input.server_name.to_string(),
             addresses: input.fallback_addresses,
+            // Only checked while the server runs (it needs a COM call on Windows).
+            public_network: false,
             cert_sha256: input.cert_sha256.to_string(),
             paired_devices: input.devices,
             mdns_advertising: false,
@@ -245,6 +248,7 @@ mod tests {
             listening: true,
             port: 50000,
             addresses: vec!["10.0.0.2".into()],
+            public_network: Some(true),
             cert_sha256: "ab".into(),
             mdns_advertising: true,
             connected: vec![],
@@ -263,6 +267,19 @@ mod tests {
         assert_eq!(i.port, 50000);
         assert_eq!(i.addresses, vec!["10.0.0.2".to_string()]);
         assert_eq!(i.cert_sha256, "ab");
+        assert!(i.public_network, "a Public network profile is shown");
+        let unknown = ServerRuntimeInfo { public_network: None, ..rt.clone() };
+        let i2 = deck_info(DeckInfoInput {
+            runtime: Some(&unknown),
+            port: 47820,
+            server_id: "srv_1",
+            server_name: "PC",
+            fallback_addresses: vec![],
+            devices: vec![],
+            last_error: None,
+            cert_sha256: "",
+        });
+        assert!(!i2.public_network, "unknown (not Windows) is not a warning");
         let i = deck_info(DeckInfoInput {
             runtime: None,
             port: 47820,
@@ -273,7 +290,7 @@ mod tests {
             last_error: Some("port 47820 unavailable".into()),
             cert_sha256: "cd",
         });
-        assert!(!i.listening);
+        assert!(!i.listening && !i.public_network);
         assert_eq!(i.port, 47820);
         assert_eq!(i.addresses, vec!["1.1.1.1".to_string()]);
         assert_eq!(i.paired_devices.len(), 1);

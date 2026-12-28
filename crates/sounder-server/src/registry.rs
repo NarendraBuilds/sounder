@@ -3,14 +3,20 @@
 //!
 //! Sending never blocks: frames are pushed with `try_send`; a full queue means the client is too
 //! slow and the connection is closed with 1008 instead of stalling the caller.
+//!
+//! Authentication takes two steps so a new session misses nothing. [`Conn::begin_auth`] makes the
+//! connection buffer broadcasts while its snapshot is built. [`Registry::authenticate`] then
+//! queues the session's first frames, then the buffered broadcasts, and only then makes it live.
+//! Revoked devices are remembered, so a `hello` verified just before a revocation cannot
+//! authenticate after it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::Utf8Bytes;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use sounder_model::DeviceId;
 use tokio::sync::{Notify, mpsc};
 
@@ -55,6 +61,9 @@ pub(crate) struct Conn {
     closing_notify: Notify,
     rtt_ms: AtomicU32,
     epoch: Instant,
+    /// Broadcasts held back while the connection authenticates. `Some` between
+    /// [`Conn::begin_auth`] and [`Registry::authenticate`].
+    pending: Mutex<Option<Vec<Utf8Bytes>>>,
 }
 
 impl Conn {
@@ -139,6 +148,27 @@ impl Conn {
         }
     }
 
+    /// Start buffering broadcasts. Call it before reading the snapshot the connection will be
+    /// sent, so that changes made while the snapshot is built still reach it.
+    pub(crate) fn begin_auth(&self) {
+        self.pending.lock().get_or_insert_with(Vec::new);
+    }
+
+    /// Hold `text` back until the connection is authenticated, if it is authenticating. A buffer
+    /// that grows past [`OUTBOUND_QUEUE`] could not be queued anyway, so close with 1008.
+    fn buffer(&self, text: &Utf8Bytes) {
+        let mut pending = self.pending.lock();
+        let Some(frames) = pending.as_mut() else { return };
+        if frames.len() < OUTBOUND_QUEUE {
+            frames.push(text.clone());
+            return;
+        }
+        *pending = None;
+        drop(pending);
+        tracing::warn!(conn = self.id, "too many broadcasts while authenticating; closing");
+        self.kill(CLOSE_POLICY);
+    }
+
     /// Mark the connection as closing with `code`; false if a close was already initiated.
     fn begin_close(&self, code: u16) -> bool {
         if self.closing.swap(true, Ordering::AcqRel) {
@@ -164,7 +194,19 @@ struct Inner {
     conns: HashMap<u64, std::sync::Arc<Conn>>,
     /// Number of authenticated connections per device.
     devices: HashMap<DeviceId, usize>,
+    /// Devices revoked while the server runs. They can never authenticate again. Device ids are
+    /// not reused, so the set only grows by one per revocation.
+    revoked: HashSet<DeviceId>,
     stopped: bool,
+}
+
+/// Why [`Registry::authenticate`] refused a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuthRefused {
+    /// The device was revoked: close with 4403.
+    Revoked,
+    /// The connection is closing, unregistered or already authenticated.
+    Closed,
 }
 
 /// Why a connection could not be registered.
@@ -206,26 +248,34 @@ impl Registry {
             closing_notify: Notify::new(),
             rtt_ms: AtomicU32::new(NO_RTT),
             epoch: Instant::now(),
+            pending: Mutex::new(None),
         });
         inner.conns.insert(conn.id, conn.clone());
         Ok((conn, rx))
     }
 
-    /// Mark `conn` as authenticated as `device_id`, queueing `frames` first so that no broadcast
-    /// can overtake them. Returns `Some(first)` where `first` tells whether this is the device's
-    /// first live connection, or `None` if the connection is closing or was already authenticated.
-    pub(crate) fn authenticate(&self, conn: &Conn, device_id: &str, frames: &[Utf8Bytes]) -> Option<bool> {
+    /// Mark `conn` as authenticated as `device_id`. Queues `frames` (welcome, snapshot, state),
+    /// then the broadcasts buffered since [`Conn::begin_auth`]. This all happens under the
+    /// registry lock, so no broadcast can overtake them or slip in between. Returns whether this
+    /// is the device's first live connection.
+    pub(crate) fn authenticate(&self, conn: &Conn, device_id: &str, frames: &[Utf8Bytes]) -> Result<bool, AuthRefused> {
         let mut inner = self.inner.write();
-        for frame in frames {
+        let buffered = conn.pending.lock().take().unwrap_or_default();
+        if inner.revoked.contains(device_id) {
+            return Err(AuthRefused::Revoked);
+        }
+        if conn.is_closing() || !inner.conns.contains_key(&conn.id) || conn.device_id().is_some() {
+            return Err(AuthRefused::Closed);
+        }
+        for frame in frames.iter().chain(&buffered) {
             conn.send_text(frame.clone());
         }
-        if conn.is_closing() || !inner.conns.contains_key(&conn.id) || conn.device_id.set(device_id.to_owned()).is_err()
-        {
-            return None;
+        if conn.is_closing() || conn.device_id.set(device_id.to_owned()).is_err() {
+            return Err(AuthRefused::Closed);
         }
         let count = inner.devices.entry(device_id.to_owned()).or_insert(0);
         *count += 1;
-        Some(*count == 1)
+        Ok(*count == 1)
     }
 
     /// Forget a finished connection. Returns the device id if this was its last live connection.
@@ -261,11 +311,16 @@ impl Registry {
         Some(device.clone())
     }
 
-    /// Queue `text` on every active (authenticated, not closing) connection.
+    /// Queue `text` on every active (authenticated, not closing) connection, and hold it back for
+    /// connections that are authenticating.
     pub(crate) fn broadcast(&self, text: &Utf8Bytes) {
         let inner = self.inner.read();
-        for conn in inner.conns.values().filter(|c| c.is_active()) {
-            conn.send_text(text.clone());
+        for conn in inner.conns.values() {
+            if conn.is_active() {
+                conn.send_text(text.clone());
+            } else if !conn.is_closing() {
+                conn.buffer(text);
+            }
         }
     }
 
@@ -279,7 +334,18 @@ impl Registry {
 
     /// Close every connection of `device_id`, sending `frames` first.
     pub(crate) fn close_device(&self, device_id: &str, frames: &[Utf8Bytes], code: u16, reason: &'static str) -> usize {
-        let inner = self.inner.read();
+        Self::close_locked(&self.inner.read(), device_id, frames, code, reason)
+    }
+
+    /// Revoke `device_id`. Closes its connections with `frames` and `code`, and refuses it in every
+    /// later [`Registry::authenticate`], including sessions whose `hello` is being verified now.
+    pub(crate) fn revoke(&self, device_id: &str, frames: &[Utf8Bytes], code: u16, reason: &'static str) -> usize {
+        let mut inner = self.inner.write();
+        inner.revoked.insert(device_id.to_owned());
+        Self::close_locked(&inner, device_id, frames, code, reason)
+    }
+
+    fn close_locked(inner: &Inner, device_id: &str, frames: &[Utf8Bytes], code: u16, reason: &'static str) -> usize {
         let mut closed = 0;
         for conn in inner.conns.values().filter(|c| c.device_id().is_some_and(|d| d == device_id)) {
             conn.close_after(frames, code, reason);
@@ -358,7 +424,7 @@ mod tests {
         let reg = Registry::default();
         let (a, mut rx_a) = reg.insert().expect("a");
         let (_b, mut rx_b) = reg.insert().expect("b");
-        assert_eq!(reg.authenticate(&a, "d_a", &[text("snap"), text("state")]), Some(true));
+        assert_eq!(reg.authenticate(&a, "d_a", &[text("snap"), text("state")]), Ok(true));
         reg.broadcast(&text("hi"));
         assert_eq!(drain(&mut rx_a), ["snap", "state", "hi"]);
         assert!(drain(&mut rx_b).is_empty());
@@ -369,8 +435,8 @@ mod tests {
         let reg = Registry::default();
         let (a, mut rx_a) = reg.insert().expect("a");
         let (b, mut rx_b) = reg.insert().expect("b");
-        reg.authenticate(&a, "d_a", &[]);
-        reg.authenticate(&b, "d_b", &[]);
+        reg.authenticate(&a, "d_a", &[]).expect("auth a");
+        reg.authenticate(&b, "d_b", &[]).expect("auth b");
         reg.send_to("d_b", &text("x"));
         assert!(drain(&mut rx_a).is_empty());
         assert_eq!(drain(&mut rx_b), ["x"]);
@@ -380,7 +446,7 @@ mod tests {
     fn overflow_kills_with_1008() {
         let reg = Registry::default();
         let (a, _rx) = reg.insert().expect("a");
-        reg.authenticate(&a, "d_a", &[]);
+        reg.authenticate(&a, "d_a", &[]).expect("auth a");
         for _ in 0..OUTBOUND_QUEUE {
             assert!(a.send_text(text("x")));
         }
@@ -397,9 +463,9 @@ mod tests {
         let reg = Registry::default();
         let (a, _ra) = reg.insert().expect("a");
         let (b, _rb) = reg.insert().expect("b");
-        assert_eq!(reg.authenticate(&a, "d_x", &[]), Some(true));
-        assert_eq!(reg.authenticate(&b, "d_x", &[]), Some(false));
-        assert_eq!(reg.authenticate(&b, "d_x", &[]), None, "already authenticated");
+        assert_eq!(reg.authenticate(&a, "d_x", &[]), Ok(true));
+        assert_eq!(reg.authenticate(&b, "d_x", &[]), Ok(false));
+        assert_eq!(reg.authenticate(&b, "d_x", &[]), Err(AuthRefused::Closed), "already authenticated");
         assert_eq!(reg.connected_devices().len(), 1);
         assert_eq!(reg.remove(&a), None);
         assert_eq!(reg.remove(&b), Some("d_x".to_owned()));
@@ -411,7 +477,7 @@ mod tests {
         let reg = Registry::default();
         let (a, _ra) = reg.insert().expect("a");
         a.kill(1001);
-        assert_eq!(reg.authenticate(&a, "d_x", &[]), None);
+        assert_eq!(reg.authenticate(&a, "d_x", &[]), Err(AuthRefused::Closed));
         assert!(reg.connected_devices().is_empty());
         assert_eq!(reg.remove(&a), None);
     }
@@ -421,7 +487,7 @@ mod tests {
         let reg = Registry::default();
         let (a, _ra) = reg.insert().expect("a");
         let (u, _ru) = reg.insert().expect("unauthenticated");
-        reg.authenticate(&a, "d_x", &[]);
+        reg.authenticate(&a, "d_x", &[]).expect("auth");
         assert_eq!(reg.release_device(&a), Some("d_x".to_owned()));
         assert_eq!(reg.release_device(&a), None);
         assert_eq!(reg.remove(&a), None);
@@ -434,11 +500,61 @@ mod tests {
     fn close_device_queues_frames_then_close() {
         let reg = Registry::default();
         let (a, mut rx) = reg.insert().expect("a");
-        reg.authenticate(&a, "d_a", &[]);
+        reg.authenticate(&a, "d_a", &[]).expect("auth a");
         assert_eq!(reg.close_device("d_a", &[text("revoked")], 4403, "revoked"), 1);
         assert!(a.is_closing());
         assert_eq!(drain(&mut rx), ["revoked", "close:4403"]);
         assert_eq!(reg.close_device("d_unknown", &[], 4403, "revoked"), 0);
+    }
+
+    #[test]
+    fn broadcasts_during_auth_follow_the_first_frames() {
+        let reg = Registry::default();
+        let (a, mut rx) = reg.insert().expect("a");
+        let (idle, mut rx_idle) = reg.insert().expect("not authenticating");
+        a.begin_auth();
+        reg.broadcast(&text("delta"));
+        reg.broadcast(&text("playback"));
+        assert!(drain(&mut rx).is_empty(), "held back until authenticated");
+        assert_eq!(reg.authenticate(&a, "d_a", &[text("welcome"), text("snap"), text("state")]), Ok(true));
+        reg.broadcast(&text("later"));
+        assert_eq!(drain(&mut rx), ["welcome", "snap", "state", "delta", "playback", "later"]);
+        // A connection that has not started authenticating keeps ignoring broadcasts.
+        assert!(drain(&mut rx_idle).is_empty());
+        assert_eq!(reg.authenticate(&idle, "d_b", &[]), Ok(true));
+        assert!(drain(&mut rx_idle).is_empty(), "nothing was buffered for it");
+    }
+
+    #[test]
+    fn too_many_broadcasts_during_auth_close_with_1008() {
+        let reg = Registry::default();
+        let (a, _rx) = reg.insert().expect("a");
+        a.begin_auth();
+        for _ in 0..=OUTBOUND_QUEUE {
+            reg.broadcast(&text("x"));
+        }
+        assert!(a.is_closing());
+        assert_eq!(a.close_code(), CLOSE_POLICY);
+        assert_eq!(reg.authenticate(&a, "d_a", &[]), Err(AuthRefused::Closed));
+    }
+
+    #[test]
+    fn revoked_device_cannot_authenticate() {
+        let reg = Registry::default();
+        let (live, mut rx_live) = reg.insert().expect("live");
+        reg.authenticate(&live, "d_a", &[]).expect("auth");
+        // A second session verified its token before the revocation and authenticates after it.
+        let (late, mut rx_late) = reg.insert().expect("late");
+        late.begin_auth();
+        assert_eq!(reg.revoke("d_a", &[text("revoked")], 4403, "revoked"), 1);
+        assert_eq!(drain(&mut rx_live), ["revoked", "close:4403"]);
+        assert_eq!(reg.authenticate(&late, "d_a", &[text("welcome"), text("snap")]), Err(AuthRefused::Revoked));
+        assert!(drain(&mut rx_late).is_empty(), "no welcome or snapshot for a revoked device");
+        assert!(late.device_id().is_none());
+        assert!(reg.connected_devices().is_empty());
+        // Other devices are unaffected.
+        let (other, _rx) = reg.insert().expect("other");
+        assert_eq!(reg.authenticate(&other, "d_b", &[]), Ok(true));
     }
 
     #[test]

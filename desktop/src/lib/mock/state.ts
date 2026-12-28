@@ -123,6 +123,7 @@ export class MockState {
       serverId: "srv_7f3a9c2e",
       serverName: this.settings.deck.serverName ?? "PC-RIG",
       addresses: ["192.168.1.42"],
+      publicNetwork: false,
       certSha256: "3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f2a",
       pairedDevices: [
         { id: "dev_pixel8", name: "Pixel 8", platform: "android 15", pairedAt: now - 20 * 86_400_000, lastSeenAt: now - 5_000, connected: true, rttMs: 18 },

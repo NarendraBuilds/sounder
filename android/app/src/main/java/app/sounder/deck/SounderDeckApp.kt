@@ -13,6 +13,7 @@ import app.sounder.deck.client.DefaultDeckClient
 import app.sounder.deck.data.KeystoreKeys
 import app.sounder.deck.data.NetworkMonitor
 import app.sounder.deck.data.SettingsRepository
+import app.sounder.deck.data.WifiLatencyLock
 import app.sounder.deck.discovery.NsdDiscovery
 import app.sounder.deck.transport.CertificateProbe
 import app.sounder.deck.transport.OkHttpDeckTransport
@@ -71,6 +72,9 @@ class AppContainer(app: Application) {
 
     /** Default network changes. */
     val network: NetworkMonitor = NetworkMonitor(app)
+
+    /** Low-latency Wi-Fi while the deck is open. */
+    val wifiLock: WifiLatencyLock = WifiLatencyLock(app)
 
     /** "Preview on phone" playback. */
     val preview: PreviewPlayer = PreviewPlayer(app)

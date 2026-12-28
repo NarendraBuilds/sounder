@@ -9,7 +9,10 @@
 //!   device through [`DeckBackend::register_device`].
 //! * Auth: first message must be `hello`/`pair` within 5 s, else close 4401. Revoked → 4403,
 //!   protocol mismatch → 4426, shutdown → 1001.
-//! * mDNS: advertises `_sounder._tcp.local.` with TXT `id`, `name`, `proto`, `fp` (cert fingerprint).
+//! * mDNS: advertises `_sounder._tcp.local.` with TXT `id`, `name`, `proto`, `fp` (cert fingerprint),
+//!   on the current addresses of the physical LAN adapters (they follow DHCP and network changes).
+//! * The LAN addresses and the Windows network profile are read again every 5 s; changes are
+//!   reported through [`DeckBackend::network_changed`].
 //! * Outbound frames are queued per connection (bounded); slow clients are dropped, never block.
 //! * `GET /health` (plain JSON over the same TLS port) for diagnostics.
 //!
@@ -24,6 +27,11 @@
 //! * Idle connections (no frame for 15 s) and [`DeckServer::disconnect_device`] with
 //!   `revoked = false` close with 1000; a full outbound queue closes with 1008; more than 64
 //!   simultaneous connections are refused with 1013.
+//! * Broadcasts made while a connection is authenticating are delivered after its `welcome`,
+//!   snapshot and `state`. A device revoked with [`DeckServer::disconnect_device`] can't
+//!   authenticate again, even with a `hello` whose token was checked just before.
+//! * When a connection closes with clips still pressed on it (`play` without `release`/`stop`),
+//!   [`DeckBackend::release_pressed`] is called, so a hold-to-play clip doesn't keep playing.
 
 mod identity;
 mod mdns;
@@ -40,19 +48,19 @@ mod tests;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use sounder_model::deck::{ClientMsg, DeckState, ServerMsg, close_code};
-use sounder_model::{DeviceId, PairingInfo};
+use sounder_model::{ClipId, DeviceId, PairingInfo};
 use tokio::task::JoinHandle;
 
 use crate::mdns::{Advertisement, MdnsAdvertiser};
 use crate::pairing::{Pairing, PairingDetails};
 use crate::registry::{CLOSE_NORMAL, Registry};
-use crate::shared::{Shared, Timeouts, now_ms};
+use crate::shared::{NetworkInfo, Shared, Timeouts, now_ms};
 use crate::status::StatusReporter;
 
 /// Why the server could not start.
@@ -105,6 +113,17 @@ pub trait DeckBackend: Send + Sync + 'static {
     /// Handle an authenticated command other than hello/pair/ping/requestSnapshot.
     /// Returns an optional direct reply (`queryResult`, `previewData`, `rateLimited`, `error`).
     fn handle(&self, device_id: &str, msg: ClientMsg) -> Option<ServerMsg>;
+    /// A connection of `device_id` closed while `clip_ids` were still pressed on it (`play`
+    /// without a later `release`/`stop`), e.g. Wi-Fi dropped while a finger was on a
+    /// hold-to-play tile. The default handles a `release` for each.
+    fn release_pressed(&self, device_id: &str, clip_ids: Vec<ClipId>) {
+        for clip_id in clip_ids {
+            let _ = self.handle(device_id, ClientMsg::Release { clip_id });
+        }
+    }
+    /// The LAN addresses or the network profile changed ([`DeckServer::runtime_info`] has the
+    /// new values).
+    fn network_changed(&self) {}
 }
 
 /// Runtime info used to build `DeckInfo`.
@@ -116,6 +135,9 @@ pub struct ServerRuntimeInfo {
     pub port: u16,
     /// Current LAN IPv4 addresses, best first.
     pub addresses: Vec<String>,
+    /// Windows reports a connected LAN network as Public, so its firewall blocks the phone.
+    /// `None` when unknown (always on other OSes).
+    pub public_network: Option<bool>,
     /// Certificate fingerprint (lowercase hex SHA-256 of the DER).
     pub cert_sha256: String,
     /// The mDNS service is registered.
@@ -134,6 +156,7 @@ struct Inner {
     shared: Arc<Shared>,
     handle: axum_server::Handle<SocketAddr>,
     serve_task: Mutex<Option<JoinHandle<()>>>,
+    network_task: JoinHandle<()>,
     mdns: Mutex<Option<MdnsAdvertiser>>,
     mdns_advertising: AtomicBool,
     listening: Arc<AtomicBool>,
@@ -171,6 +194,7 @@ impl DeckServer {
         let listener = bind(config.port)?;
         let port = listener.local_addr()?.port();
         let server = axum_server::from_tcp_rustls(listener, axum_server::tls_rustls::RustlsConfig::from_config(tls))?;
+        let network = tokio::task::spawn_blocking(NetworkInfo::probe).await.unwrap_or_default();
 
         let shared = Arc::new(Shared {
             status: StatusReporter::spawn(backend.clone()),
@@ -181,7 +205,9 @@ impl DeckServer {
             timeouts,
             port,
             fingerprint: identity.fingerprint,
+            network: RwLock::new(network),
         });
+        let network_task = tokio::spawn(watch_network(Arc::downgrade(&shared), timeouts.network_poll, NetworkInfo::probe));
 
         let handle = axum_server::Handle::new();
         let listening = Arc::new(AtomicBool::new(true));
@@ -209,6 +235,7 @@ impl DeckServer {
                 shared,
                 handle,
                 serve_task: Mutex::new(Some(serve_task)),
+                network_task,
                 listening,
                 shutdown: tokio::sync::Mutex::new(false),
             }),
@@ -241,7 +268,7 @@ impl DeckServer {
         pairing::pairing_info(PairingDetails {
             code,
             expires_at: now_ms().saturating_add(ttl_ms),
-            hosts: lan_addresses(),
+            hosts: shared.network.read().addresses.clone(),
             port: shared.port,
             cert_sha256: &shared.fingerprint,
             server_id: &shared.config.server_id,
@@ -259,11 +286,12 @@ impl DeckServer {
         self.inner.shared.pairing.lock().is_open(std::time::Instant::now())
     }
 
-    /// Close a device's connections (`revoked = true` sends `revoked` then closes with 4403).
+    /// Close a device's connections (`revoked = true` sends `revoked` then closes with 4403, and
+    /// refuses the device from then on, including a `hello` already being checked).
     pub fn disconnect_device(&self, device_id: &str, revoked: bool) {
         let registry = &self.inner.shared.registry;
         let closed = if revoked {
-            registry.close_device(
+            registry.revoke(
                 device_id,
                 &[protocol::encode(&ServerMsg::Revoked)],
                 close_code::REVOKED,
@@ -275,13 +303,16 @@ impl DeckServer {
         tracing::info!(device = device_id, revoked, connections = closed, "deck device disconnected by the app");
     }
 
-    /// Current listener, address, certificate and connection details.
+    /// Current listener, address, certificate and connection details. The network values are at
+    /// most one poll interval (5 s) old.
     pub fn runtime_info(&self) -> ServerRuntimeInfo {
         let shared = &self.inner.shared;
+        let network = shared.network.read().clone();
         ServerRuntimeInfo {
             listening: self.inner.listening.load(Ordering::Acquire),
             port: shared.port,
-            addresses: lan_addresses(),
+            addresses: network.addresses,
+            public_network: network.public_network,
             cert_sha256: shared.fingerprint.clone(),
             mdns_advertising: self.inner.mdns_advertising.load(Ordering::Acquire),
             connected: shared.registry.connected_devices(),
@@ -300,6 +331,7 @@ impl DeckServer {
 
         shared.registry.stop(close_code::GOING_AWAY);
         shared.pairing.lock().cancel();
+        self.inner.network_task.abort();
         let mdns = self.inner.mdns.lock().take();
         if let Some(mdns) = mdns {
             mdns.stop();
@@ -333,9 +365,26 @@ fn bind(port: u16) -> Result<std::net::TcpListener, ServerError> {
     })
 }
 
-/// Current LAN addresses as strings, best first.
-fn lan_addresses() -> Vec<String> {
-    sounder_platform::lan_ipv4_addresses().iter().map(ToString::to_string).collect()
+/// Read the network with `probe` (on the blocking pool) every `every` until the server is gone,
+/// and tell the backend when it changed.
+async fn watch_network<P>(shared: Weak<Shared>, every: Duration, probe: P)
+where
+    P: Fn() -> NetworkInfo + Clone + Send + 'static,
+{
+    // The first value was read at start.
+    let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticks.tick().await;
+        let Ok(info) = tokio::task::spawn_blocking(probe.clone()).await else { continue };
+        let Some(shared) = shared.upgrade() else { return };
+        if shared.set_network(info) {
+            tracing::info!(network = ?*shared.network.read(), "deck host network changed");
+            let backend = shared.backend.clone();
+            drop(shared);
+            let _ = tokio::task::spawn_blocking(move || backend.network_changed()).await;
+        }
+    }
 }
 
 /// Register the mDNS service; failures are logged and leave the server running without it.
@@ -345,7 +394,6 @@ async fn start_mdns(shared: &Shared) -> Option<MdnsAdvertiser> {
         server_id: shared.config.server_id.clone(),
         port: shared.port,
         fingerprint: shared.fingerprint.clone(),
-        addresses: sounder_platform::lan_ipv4_addresses().into_iter().map(std::net::IpAddr::V4).collect(),
     };
     match tokio::task::spawn_blocking(move || MdnsAdvertiser::start(&ad)).await {
         Ok(Ok(advertiser)) => Some(advertiser),

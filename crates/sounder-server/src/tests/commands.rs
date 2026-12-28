@@ -46,6 +46,38 @@ async fn commands_reach_the_backend_with_the_device_id() {
 }
 
 #[tokio::test]
+async fn clips_still_pressed_are_released_when_the_connection_drops() {
+    let t = TestServer::start().await;
+    let mut c = t.hello("d_1").await;
+    c.send(json!({"op":"play","clipId":"c_hold"})).await;
+    c.send(json!({"op":"play","clipId":"c_tap"})).await;
+    c.send(json!({"op":"release","clipId":"c_tap"})).await;
+    c.send(json!({"op":"play","clipId":"c_stopped"})).await;
+    c.send(json!({"op":"stop","clipId":"c_stopped"})).await;
+    let backend = t.backend.clone();
+    wait_until("five commands handled", || backend.handled().len() == 5).await;
+
+    // Wi-Fi drops with a finger still on `c_hold`: its release never arrives.
+    c.close().await;
+    wait_until("pressed clip released", || backend.handled().len() == 6).await;
+    let release = |id: &str| ("d_1".to_owned(), ClientMsg::Release { clip_id: id.into() });
+    assert_eq!(t.backend.handled()[5], release("c_hold"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(t.backend.handled().len(), 6, "released or stopped clips are not released again");
+
+    // A clean session (everything released, or stopAll) releases nothing on close.
+    let mut c = t.hello("d_1").await;
+    c.send(json!({"op":"play","clipId":"c_a"})).await;
+    c.send(json!({"op":"stopAll"})).await;
+    wait_until("two more commands handled", || backend.handled().len() == 8).await;
+    c.close().await;
+    t.wait_status("second disconnect", |calls| calls.iter().filter(|c| !c.1).count() == 2).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(t.backend.handled().len(), 8);
+    t.server.shutdown().await;
+}
+
+#[tokio::test]
 async fn query_gets_its_result() {
     let t = TestServer::start().await;
     let mut c = t.hello("d_1").await;
