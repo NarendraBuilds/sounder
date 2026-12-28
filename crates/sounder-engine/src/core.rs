@@ -21,6 +21,7 @@ pub(crate) enum Command {
     Settings(GraphSettings),
     Chain(Box<VoiceChain>),
     FxEnabled(bool),
+    FxAudition(bool),
     Ptt(bool),
     AbBypass(bool),
     MicMuted(bool),
@@ -54,6 +55,7 @@ impl EngineCore {
                     g.set_chain(chain);
                 }
                 Command::FxEnabled(on) => g.set_fx_enabled(on),
+                Command::FxAudition(on) => g.set_fx_audition(on),
                 Command::Ptt(held) => g.set_ptt(held),
                 Command::AbBypass(held) => g.set_ab_bypass(held),
                 Command::MicMuted(muted) => g.set_mic_muted(muted),

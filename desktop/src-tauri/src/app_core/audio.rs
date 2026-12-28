@@ -62,6 +62,7 @@ impl AppCore {
         self.engine.set_volume(VolumeTarget::Voice, s.audio.voice_volume_db);
         self.engine.set_volume(VolumeTarget::Monitor, s.audio.monitor_volume_db);
         self.engine.set_fx_enabled(s.voice.fx_enabled);
+        self.engine.set_fx_audition(false);
         if let Err(e) = self.apply_preset_chain(&s.voice.active_preset_id) {
             let fallback = VoiceSettings::default().active_preset_id;
             tracing::warn!("active preset {}: {e}; falling back to {fallback}", s.voice.active_preset_id);
@@ -165,9 +166,10 @@ impl AppCore {
         self.engine.set_ab_bypass(held);
     }
 
-    /// Switch the active voice preset.
+    /// Switch the active voice preset (ends a preset-editor audition).
     pub fn set_active_preset(&self, id: &str) -> CoreResult<()> {
         self.apply_preset_chain(id)?;
+        self.engine.set_fx_audition(false);
         self.mutate_settings(|s| s.voice.active_preset_id = id.to_string());
         self.emit_state();
         self.push_deck_state();
@@ -175,10 +177,18 @@ impl AppCore {
     }
 
     /// Audition an unsaved chain (`None` reverts to the active preset). Returns its latency.
+    ///
+    /// The auditioned chain is heard even while voice FX are off; ending the audition goes
+    /// back to the saved FX setting (which the audition never changes).
     pub fn audition_chain(&self, chain: Option<ChainSpec>) -> CoreResult<f32> {
         let latency = match chain {
-            Some(chain) => self.apply_chain(&chain)?,
+            Some(chain) => {
+                let latency = self.apply_chain(&chain)?;
+                self.engine.set_fx_audition(true);
+                latency
+            }
             None => {
+                self.engine.set_fx_audition(false);
                 let id = self.settings.read().voice.active_preset_id.clone();
                 self.apply_preset_chain(&id)?
             }
@@ -220,7 +230,8 @@ impl AppCore {
         Ok(())
     }
 
-    /// Panic (PRD FR-5.6): cancel macros, stop every voice, bypass FX, release auto-PTT.
+    /// Panic (PRD FR-5.6): cancel macros, stop every voice, bypass FX (ending any audition),
+    /// mute clips until the next one is played, release auto-PTT.
     pub fn panic(&self) {
         self.macros.cancel_all();
         self.engine.panic();
@@ -269,9 +280,10 @@ impl AppCore {
         self.emit_state();
     }
 
-    /// Audio devices were added or removed.
+    /// Audio devices were added or removed: push the new list to the UI.
     pub fn on_devices_changed(&self) {
         tracing::info!("audio devices changed");
+        crate::events::emit(&*self.sink, crate::events::EV_DEVICES, &self.list_devices());
         self.emit_state();
     }
 

@@ -15,7 +15,7 @@ import { KeyRecorder } from "./KeyRecorder";
 /** Rows in display order. */
 export const GLOBAL_HOTKEYS: { key: keyof GlobalHotkeySettings; label: string; hint: string }[] = [
   { key: "pushToTalk", label: "Push-to-talk", hint: "Hold to open your mic (when the gate mode is Push-to-talk)." },
-  { key: "panic", label: "Panic", hint: "Stops all clips, bypasses FX and mutes the soundboard. Always wins." },
+  { key: "panic", label: "Panic", hint: "Stops all clips, bypasses voice FX and silences clips until you play another one. Always wins." },
   { key: "toggleFx", label: "Toggle voice FX", hint: "Voice changer on/off." },
   { key: "stopAll", label: "Stop all clips", hint: "Silence the soundboard." },
   { key: "toggleMicMute", label: "Mute / unmute mic", hint: "Your voice only — clips still play." },

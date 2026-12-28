@@ -157,6 +157,8 @@ export interface Events {
   "app://library-changed": { version: number };
   "app://toast": Toast;
   "app://import-progress": ImportProgress;
+  /** Audio devices were added or removed (hotplug). */
+  "app://devices": AudioDevices;
 }
 
 export type EventName = keyof Events;

@@ -21,6 +21,36 @@ export function deviceOptions(devices: readonly AudioDeviceInfo[], current: stri
   return out;
 }
 
+/** The virtual cable endpoint Windows uses as its default playback device, or `null`. */
+export function virtualDefaultOutput(devices: AudioDevices): AudioDeviceInfo | null {
+  return devices.outputs.find((d) => d.isDefault && d.isVirtual) ?? null;
+}
+
+/**
+ * Shown when a virtual cable input is the Windows default playback device: game and desktop
+ * audio then play into the virtual mic, so teammates hear them (and you don't).
+ */
+export function DefaultPlaybackWarning({ devices }: { devices: AudioDevices }) {
+  const device = virtualDefaultOutput(devices);
+  if (!device) return null;
+  return (
+    <div className="callout warn banner" role="alert">
+      <Icon name="alert" size={18} />
+      <div>
+        <p>
+          <strong>“{device.name}” is your Windows default playback device.</strong> Game, Discord and desktop audio go into your virtual mic, so teammates hear
+          them and you don’t. In Windows Sound settings → Output, choose your headphones as the default device.
+        </p>
+        <div className="row">
+          <button type="button" className="btn" onClick={() => void run(api.openSoundSettings(), { errorPrefix: "Couldn't open sound settings" })}>
+            Windows sound settings <Icon name="external" size={16} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Shown when no virtual cable driver is installed. */
 export function VirtualCableBanner({ devices }: { devices: AudioDevices }) {
   const loadDevices = useApp((s) => s.loadDevices);
@@ -102,6 +132,7 @@ function DevicesSection() {
       }
     >
       {devices && <VirtualCableBanner devices={devices} />}
+      {devices && <DefaultPlaybackWarning devices={devices} />}
       <SelectField label="Microphone" value={audio.inputDevice ?? ""} options={deviceOptions(devices?.inputs ?? [], audio.inputDevice, "System default microphone")} onChange={(v) => void save((d) => void (d.audio.inputDevice = v || null))} />
       <SelectField
         label="Virtual mic (send to games / Discord)"

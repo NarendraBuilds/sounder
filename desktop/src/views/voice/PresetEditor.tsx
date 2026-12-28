@@ -12,6 +12,7 @@ import { chainOps, EFFECT_TYPES, EFFECTS, summarizeEffect, type EffectType } fro
 import { formatDb } from "../../lib/format";
 import { firstGrapheme } from "../../lib/labels";
 import { setActivePreset } from "../../store/actions";
+import { useApp } from "../../store/app";
 import { useData } from "../../store/data";
 import { confirmDialog, promptDialog } from "../../store/dialogs";
 import { run } from "../../store/run";
@@ -92,6 +93,7 @@ export function PresetEditor({ preset, onClose }: PresetEditorProps) {
   const [latency, setLatency] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const loadPresets = useData((s) => s.loadPresets);
+  const fxOff = useApp((s) => s.state?.settings.voice.fxEnabled === false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(preset);
   const closed = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -188,6 +190,12 @@ export function PresetEditor({ preset, onClose }: PresetEditorProps) {
         </div>
       </header>
       <p className="hint">Changes are live while you edit — talk to hear them (turn on “Hear myself”). Close to go back to the active preset.</p>
+      {fxOff && (
+        <p className="callout" role="note">
+          Voice FX is off, but this chain is on while the editor is open so you can hear your edits — and so can your teammates. Closing the editor turns it off
+          again.
+        </p>
+      )}
 
       {!preset.builtin && (
         <div className="editor-top">

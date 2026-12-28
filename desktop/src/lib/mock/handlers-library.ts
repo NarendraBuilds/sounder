@@ -5,7 +5,7 @@ import { isDerivedFacet } from "../facets";
 import { titleCase } from "../format";
 import { applyClipPatch, effectiveDurationMs } from "../patch";
 import { autoTags } from "./explore";
-import { stopVoice } from "./handlers-playback";
+import { dropQueued, stopVoice } from "./handlers-playback";
 import { mockWaveform } from "./media";
 import { runQuery } from "./query";
 import { hashString, prng } from "./seed";
@@ -181,7 +181,7 @@ export function libraryHandlers(s: MockState): HandlerGroup<LibraryCommands> {
         .map((h) => ({ ...h, steps: h.steps.filter((st) => !((st.type === "playClip" || st.type === "stopClip") && ids.has(st.clipId))) }))
         .filter((h) => h.steps.length > 0);
       for (const v of [...s.voices.values()]) if (ids.has(v.clipId)) stopVoice(s, v);
-      s.queue = s.queue.filter((id) => !ids.has(id));
+      dropQueued(s, (q) => ids.has(q.clipId));
       s.bumpLibrary();
       return null;
     },

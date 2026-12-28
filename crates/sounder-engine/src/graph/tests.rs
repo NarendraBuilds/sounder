@@ -352,8 +352,9 @@ fn stop_all_clears_voices_and_queue() {
 }
 
 #[test]
-fn panic_stops_everything_bypasses_fx_and_mutes_soundboard() {
-    let (mut g, mut ch) = graph();
+fn panic_stops_everything_bypasses_fx_and_mutes_soundboard_until_the_next_play() {
+    let sb_db = -6.0;
+    let (mut g, mut ch) = graph_with(GraphSettings { soundboard_volume_db: sb_db, ..test_settings() });
     let mic = vec![0.4; N];
     g.set_chain(half_gain_chain());
     g.play(mixed(1, dc(48_000, 0.2)));
@@ -368,13 +369,72 @@ fn panic_stops_everything_bypasses_fx_and_mutes_soundboard() {
     let evs = events(&mut ch);
     assert!(stopped(&evs, 1) && stopped(&evs, 2));
 
-    // New clips are silent until the soundboard volume is set again.
-    g.play(mixed(3, dc(48_000, 0.2)));
+    // A monitor-only preview does not lift the mute.
+    g.play(voice(3, dc(4_800, 0.2), OverlapPolicy::Overlap, Route::MonitorOnly));
+    run(&mut g, &[0.0; N], 3);
+    assert!(g.soundboard_muted());
+
+    // The next clip played to the virtual mic is heard, at the configured soundboard volume.
+    g.play(mixed(4, dc(48_000, 0.2)));
+    assert!(!g.soundboard_muted());
     let (virt, _) = run(&mut g, &[0.0; N], 3);
-    assert!(peak(&virt) < 1e-6);
+    let want = 0.2 * db_to_gain(sb_db);
+    assert!((mean(&virt) - want).abs() < 0.005, "clip after panic: {} (want {want})", mean(&virt));
+}
+
+#[test]
+fn soundboard_volume_still_lifts_a_panic_mute() {
+    let (mut g, _ch) = graph();
+    g.panic();
+    assert!(g.soundboard_muted());
     g.set_volume(VolumeTarget::Soundboard, 0.0);
-    let (virt, _) = run(&mut g, &[0.0; N], 3);
-    assert!((mean(&virt) - 0.2).abs() < 0.005);
+    assert!(!g.soundboard_muted());
+}
+
+#[test]
+fn audition_engages_the_chain_while_fx_are_off() {
+    let (mut g, _ch) = graph();
+    let mic = vec![0.4; N];
+    g.set_chain(half_gain_chain());
+    g.set_fx_enabled(false);
+    let (virt, _) = run(&mut g, &mic, 10);
+    assert!((mean(&virt) - 0.4).abs() < 0.005, "fx off: {}", mean(&virt));
+
+    g.set_fx_audition(true);
+    let (virt, _) = run(&mut g, &mic, 10);
+    assert!((mean(&virt) - 0.2).abs() < 0.005, "auditioning: {}", mean(&virt));
+    assert!(!g.fx_enabled(), "audition leaves the FX setting alone");
+
+    // A/B compare still bypasses the auditioned chain.
+    g.set_ab_bypass(true);
+    let (virt, _) = run(&mut g, &mic, 10);
+    assert!((mean(&virt) - 0.4).abs() < 0.005, "A/B while auditioning: {}", mean(&virt));
+    g.set_ab_bypass(false);
+
+    // Ending the audition returns to the FX setting (off → dry; on → still wet).
+    g.set_fx_audition(false);
+    let (virt, _) = run(&mut g, &mic, 10);
+    assert!((mean(&virt) - 0.4).abs() < 0.005, "audition over, fx off: {}", mean(&virt));
+    g.set_fx_enabled(true);
+    g.set_fx_audition(true);
+    run(&mut g, &mic, 5);
+    g.set_fx_audition(false);
+    let (virt, _) = run(&mut g, &mic, 10);
+    assert!((mean(&virt) - 0.2).abs() < 0.005, "audition over, fx on: {}", mean(&virt));
+}
+
+#[test]
+fn panic_ends_an_audition() {
+    let (mut g, _ch) = graph();
+    let mic = vec![0.4; N];
+    g.set_chain(half_gain_chain());
+    g.set_fx_enabled(false);
+    g.set_fx_audition(true);
+    run(&mut g, &mic, 10);
+    g.panic();
+    assert!(!g.fx_auditioning());
+    let (virt, _) = step(&mut g, &mic);
+    assert!((mean(&virt[200..]) - 0.4).abs() < 0.01, "voice is dry after panic: {}", mean(&virt[200..]));
 }
 
 fn max_step(buf: &[f32]) -> f32 {

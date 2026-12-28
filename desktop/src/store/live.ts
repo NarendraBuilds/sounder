@@ -12,8 +12,8 @@ export const useMeters = create<MetersStore>()(() => ({ meters: null }));
 interface PlaybackStore {
   /** Sounding voices by voice id. */
   voices: Record<number, PlaybackEvent>;
-  /** Clip ids waiting in the queue. */
-  queued: string[];
+  /** Voices waiting in the queue, in queue order (one entry per queued voice). */
+  queued: PlaybackEvent[];
   apply(e: PlaybackEvent): void;
   clear(): void;
 }
@@ -24,11 +24,13 @@ export const usePlayback = create<PlaybackStore>()((set) => ({
   queued: [],
   apply(e) {
     set((s) => {
-      if (e.state === "queued") return s.queued.includes(e.clipId) ? s : { queued: [...s.queued, e.clipId] };
+      if (e.state === "queued") return s.queued.some((q) => q.voiceId === e.voiceId) ? s : { queued: [...s.queued, e] };
       const voices = { ...s.voices };
       if (e.state === "playing") voices[e.voiceId] = e;
       else delete voices[e.voiceId];
-      const queued = e.state === "playing" ? s.queued.filter((id) => id !== e.clipId) : s.queued;
+      // A queued voice keeps its id when it starts, and a dropped one (stop all, panic, stop
+      // others) reports `stopped` with it.
+      const queued = s.queued.some((q) => q.voiceId === e.voiceId) ? s.queued.filter((q) => q.voiceId !== e.voiceId) : s.queued;
       return { voices, queued };
     });
   },

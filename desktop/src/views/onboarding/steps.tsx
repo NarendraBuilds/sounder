@@ -16,7 +16,7 @@ import { run } from "../../store/run";
 import { useUi } from "../../store/ui";
 import { ActivePairing } from "../deck/PairingPanel";
 import { KeyRecorder } from "../hotkeys/KeyRecorder";
-import { deviceOptions, VirtualCableBanner } from "../settings/AudioPanel";
+import { DefaultPlaybackWarning, deviceOptions, VirtualCableBanner } from "../settings/AudioPanel";
 import type { Mutate } from "../settings/saver";
 
 /** Save one settings edit right away. */
@@ -39,6 +39,7 @@ export function CableStep() {
       ) : (
         <VirtualCableBanner devices={devices} />
       )}
+      <DefaultPlaybackWarning devices={devices} />
       <SelectField
         label="Send Sounder's output to"
         value={audio.virtualOutputDevice ?? ""}
@@ -69,6 +70,7 @@ export function MicStep() {
       <Toggle label="Noise suppression" checked={audio.noiseSuppression} onChange={(v) => save((d) => void (d.audio.noiseSuppression = v))} hint="Removes keyboard clicks and fan noise." />
       <SelectField label="Headphones (to hear clips and yourself)" value={audio.monitorDevice ?? ""} options={deviceOptions((devices?.outputs ?? []).filter((d) => !d.isVirtual), audio.monitorDevice, "System default output")} onChange={(v) => save((d) => void (d.audio.monitorDevice = v || null))} />
       <Toggle label="Hear myself" checked={audio.monitorVoice} onChange={(v) => save((d) => void (d.audio.monitorVoice = v))} hint="Use headphones to avoid echo." />
+      <p className="hint">Use a headset — laptop fans and speakers leak into the mic (there is no echo cancellation in v1.0).</p>
     </>
   );
 }

@@ -293,6 +293,12 @@ impl Engine {
         self.send_or_log(Command::FxEnabled(enabled));
     }
 
+    /// Preset-editor audition: while on, the voice chain is heard even with voice FX off (the
+    /// FX setting itself is unchanged). Turn it off when the audition ends; panic also ends it.
+    pub fn set_fx_audition(&self, on: bool) {
+        self.send_or_log(Command::FxAudition(on));
+    }
+
     /// Sounder push-to-talk state (only meaningful in `GateMode::SounderPtt`).
     pub fn set_ptt(&self, held: bool) {
         self.send_or_log(Command::Ptt(held));
@@ -363,8 +369,9 @@ impl Engine {
         self.send_or_log(Command::StopAll);
     }
 
-    /// Panic (PRD FR-5.6): stop all voices, clear the queue, bypass FX immediately and mute the
-    /// soundboard until its volume is set again (or settings are applied).
+    /// Panic (PRD FR-5.6): stop all voices, clear the queue, bypass FX immediately (ending an
+    /// audition) and mute the soundboard until the next clip played to the virtual mic
+    /// ([`Route::Mixed`]), or until its volume is set again (or settings are applied).
     pub fn panic(&self) {
         self.send_or_log(Command::Panic);
     }
