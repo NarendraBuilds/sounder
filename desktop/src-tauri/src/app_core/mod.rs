@@ -134,6 +134,8 @@ struct PendingPlays {
 struct Hold {
     held: bool,
     voices: Vec<u64>,
+    /// The latest press that (re)started this hold.
+    pressed_at: Option<Instant>,
 }
 
 /// How long a release that found no hold is remembered (a press may still be in flight).
@@ -165,7 +167,9 @@ impl Holds {
         if self.early.remove(clip_id).is_some_and(|released| released >= pressed_at) {
             return false;
         }
-        self.clips.entry(clip_id.to_string()).or_default().held = true;
+        let hold = self.clips.entry(clip_id.to_string()).or_default();
+        hold.held = true;
+        hold.pressed_at = Some(hold.pressed_at.map_or(pressed_at, |t| t.max(pressed_at)));
         true
     }
 }
@@ -209,6 +213,8 @@ pub struct AppCore {
     auto_ptt_warned: AtomicBool,
     agents: RwLock<Option<Vec<(String, String, String)>>>,
     gate_open: AtomicBool,
+    /// A preset-editor audition is engaged (`audition_chain(Some)`); see `end_audition`.
+    auditioning: AtomicBool,
     shutting_down: AtomicBool,
     background_started: AtomicBool,
     deck: deck::DeckRuntime,
@@ -270,6 +276,7 @@ impl AppCore {
             auto_ptt_warned: AtomicBool::new(false),
             agents: RwLock::new(None),
             gate_open: AtomicBool::new(false),
+            auditioning: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             background_started: AtomicBool::new(false),
             deck,

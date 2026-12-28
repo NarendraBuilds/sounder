@@ -62,6 +62,7 @@ impl AppCore {
         self.engine.set_volume(VolumeTarget::Voice, s.audio.voice_volume_db);
         self.engine.set_volume(VolumeTarget::Monitor, s.audio.monitor_volume_db);
         self.engine.set_fx_enabled(s.voice.fx_enabled);
+        self.auditioning.store(false, Ordering::SeqCst);
         self.engine.set_fx_audition(false);
         if let Err(e) = self.apply_preset_chain(&s.voice.active_preset_id) {
             let fallback = VoiceSettings::default().active_preset_id;
@@ -114,8 +115,10 @@ impl AppCore {
         Ok(latency)
     }
 
-    /// Enable or disable voice effects.
+    /// Enable or disable voice effects. An explicit FX change ends a preset-editor audition, so
+    /// "FX off" (UI, tray, hotkey, deck) always means teammates hear the clean voice.
     pub fn set_fx_enabled(&self, enabled: bool) {
+        self.end_audition();
         self.engine.set_fx_enabled(enabled);
         self.mutate_settings(|s| s.voice.fx_enabled = enabled);
         self.sink.fx_changed(enabled);
@@ -169,6 +172,7 @@ impl AppCore {
     /// Switch the active voice preset (ends a preset-editor audition).
     pub fn set_active_preset(&self, id: &str) -> CoreResult<()> {
         self.apply_preset_chain(id)?;
+        self.auditioning.store(false, Ordering::SeqCst);
         self.engine.set_fx_audition(false);
         self.mutate_settings(|s| s.voice.active_preset_id = id.to_string());
         self.emit_state();
@@ -184,10 +188,12 @@ impl AppCore {
         let latency = match chain {
             Some(chain) => {
                 let latency = self.apply_chain(&chain)?;
+                self.auditioning.store(true, Ordering::SeqCst);
                 self.engine.set_fx_audition(true);
                 latency
             }
             None => {
+                self.auditioning.store(false, Ordering::SeqCst);
                 self.engine.set_fx_audition(false);
                 let id = self.settings.read().voice.active_preset_id.clone();
                 self.apply_preset_chain(&id)?
@@ -195,6 +201,24 @@ impl AppCore {
         };
         self.emit_state();
         Ok(latency)
+    }
+
+    /// End a running preset-editor audition: the active preset's chain and the saved FX setting
+    /// apply again. No-op when nothing is being auditioned.
+    pub fn end_audition(&self) {
+        if !self.auditioning.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        self.engine.set_fx_audition(false);
+        let id = self.settings.read().voice.active_preset_id.clone();
+        if let Err(e) = self.apply_preset_chain(&id) {
+            tracing::warn!("could not restore preset {id} after an audition: {e}");
+        }
+    }
+
+    /// True while the preset editor is auditioning a chain.
+    pub fn auditioning(&self) -> bool {
+        self.auditioning.load(Ordering::SeqCst)
     }
 
     /// Create or update a user preset; re-applies it when it is the active one.
@@ -238,6 +262,7 @@ impl AppCore {
         self.holds.lock().clear();
         *self.preview_voice.lock() = None;
         self.release_auto_ptt();
+        self.end_audition();
         self.engine.set_fx_enabled(false);
         if self.settings.read().voice.fx_enabled {
             self.mutate_settings(|s| s.voice.fx_enabled = false);
@@ -281,10 +306,17 @@ impl AppCore {
     }
 
     /// Audio devices were added or removed: push the new list to the UI.
+    ///
+    /// Enumerating endpoints can be slow (WASAPI activates each one, Bluetooth may still be
+    /// connecting), so it runs on a blocking thread instead of the engine-event pump, which also
+    /// drives auto-PTT presses and releases.
     pub fn on_devices_changed(&self) {
         tracing::info!("audio devices changed");
-        crate::events::emit(&*self.sink, crate::events::EV_DEVICES, &self.list_devices());
         self.emit_state();
+        let Some(me) = self.arc() else { return };
+        self.rt.spawn_blocking(move || {
+            crate::events::emit(&*me.sink, crate::events::EV_DEVICES, &me.list_devices());
+        });
     }
 
     /// Latest mic gate state (from the meter pump).

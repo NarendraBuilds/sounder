@@ -21,17 +21,24 @@ export function deviceOptions(devices: readonly AudioDeviceInfo[], current: stri
   return out;
 }
 
-/** The virtual cable endpoint Windows uses as its default playback device, or `null`. */
-export function virtualDefaultOutput(devices: AudioDevices): AudioDeviceInfo | null {
-  return devices.outputs.find((d) => d.isDefault && d.isVirtual) ?? null;
+/**
+ * The Windows default playback device when it is the endpoint Sounder sends to (`target`), or `null`.
+ *
+ * Only that case leaks desktop audio into Sounder's virtual mic. Other "virtual" defaults (HyperX
+ * Virtual Surround, Sonic Studio Virtual Mixer, a different cable) are ordinary headphones to Sounder.
+ */
+export function virtualDefaultOutput(devices: AudioDevices, target: string | null): AudioDeviceInfo | null {
+  if (!target) return null;
+  return devices.outputs.find((d) => d.isDefault && d.name === target) ?? null;
 }
 
 /**
- * Shown when a virtual cable input is the Windows default playback device: game and desktop
+ * Shown when the cable Sounder sends to is the Windows default playback device: game and desktop
  * audio then play into the virtual mic, so teammates hear them (and you don't).
  */
 export function DefaultPlaybackWarning({ devices }: { devices: AudioDevices }) {
-  const device = virtualDefaultOutput(devices);
+  const target = useApp((s) => s.state?.engine.virtualOutputDevice ?? s.state?.settings.audio.virtualOutputDevice ?? null) ?? devices.suggestedVirtualOutput;
+  const device = virtualDefaultOutput(devices, target);
   if (!device) return null;
   return (
     <div className="callout warn banner" role="alert">

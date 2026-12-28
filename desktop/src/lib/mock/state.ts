@@ -88,6 +88,8 @@ export class MockState {
   profiles: Profile[];
   deck: DeckInfo;
   pairing: PairingInfo | null = null;
+  /** Test hook: the hosts `begin_pairing` puts in the code (`null` = `deck.addresses`), as if the server's network cache lagged. */
+  pairingHosts: string[] | null = null;
   libraryVersion = 1;
   foregroundProfileId: string;
   ytdlpInstalled = false;

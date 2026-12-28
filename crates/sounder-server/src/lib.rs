@@ -97,6 +97,15 @@ pub struct ServerConfig {
     pub advertise_mdns: bool,
 }
 
+/// A clip a closed connection pressed (`play`) and never released or stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PressedClip {
+    pub clip_id: ClipId,
+    /// When the server finished handling that `play` (after [`DeckBackend::handle`] returned), so
+    /// any hold the press started began at or before this instant.
+    pub handled_at: std::time::Instant,
+}
+
 /// What the server needs from the app. Calls are synchronous and must be quick; the server invokes
 /// them from `spawn_blocking` where they may touch disk (preview rendering).
 pub trait DeckBackend: Send + Sync + 'static {
@@ -113,12 +122,14 @@ pub trait DeckBackend: Send + Sync + 'static {
     /// Handle an authenticated command other than hello/pair/ping/requestSnapshot.
     /// Returns an optional direct reply (`queryResult`, `previewData`, `rateLimited`, `error`).
     fn handle(&self, device_id: &str, msg: ClientMsg) -> Option<ServerMsg>;
-    /// A connection of `device_id` closed while `clip_ids` were still pressed on it (`play`
+    /// A connection of `device_id` closed while `pressed` clips were still pressed on it (`play`
     /// without a later `release`/`stop`), e.g. Wi-Fi dropped while a finger was on a
-    /// hold-to-play tile. The default handles a `release` for each.
-    fn release_pressed(&self, device_id: &str, clip_ids: Vec<ClipId>) {
-        for clip_id in clip_ids {
-            let _ = self.handle(device_id, ClientMsg::Release { clip_id });
+    /// hold-to-play tile. Implementations should leave a clip alone if it was pressed again
+    /// (by another connection or trigger) after [`PressedClip::handled_at`]. The default handles a
+    /// `release` for each.
+    fn release_pressed(&self, device_id: &str, pressed: Vec<PressedClip>) {
+        for clip in pressed {
+            let _ = self.handle(device_id, ClientMsg::Release { clip_id: clip.clip_id });
         }
     }
     /// The LAN addresses or the network profile changed ([`DeckServer::runtime_info`] has the
@@ -274,6 +285,19 @@ impl DeckServer {
             server_id: &shared.config.server_id,
             server_name: &shared.config.server_name,
         })
+    }
+
+    /// Re-read the host's network now instead of waiting for the next poll (e.g. right before a
+    /// pairing window opens, so its QR code carries the current LAN addresses). Tells the backend
+    /// when the value changed, like the poll does.
+    pub async fn refresh_network(&self) {
+        let Ok(info) = tokio::task::spawn_blocking(NetworkInfo::probe).await else { return };
+        let shared = &self.inner.shared;
+        if shared.set_network(info) {
+            tracing::info!(network = ?*shared.network.read(), "deck host network changed");
+            let backend = shared.backend.clone();
+            let _ = tokio::task::spawn_blocking(move || backend.network_changed()).await;
+        }
     }
 
     /// Close the pairing window, if any.

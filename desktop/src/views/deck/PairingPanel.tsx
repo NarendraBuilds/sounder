@@ -31,6 +31,9 @@ export function changedHosts(pairing: PairingInfo, deck: { listening: boolean; a
   return same ? null : deck.addresses;
 }
 
+/** Renewals of the pairing code for one changed set of addresses (the second covers a stale reply). */
+export const MAX_RENEWALS_PER_ADDRESS_SET = 2;
+
 /** Open pairing window. Clears itself when the code expires; renews itself when the PC's address changes. */
 export function ActivePairing({ pairing }: { pairing: PairingInfo }) {
   const now = useNow(250);
@@ -51,12 +54,17 @@ export function ActivePairing({ pairing }: { pairing: PairingInfo }) {
 
   // The QR code carries the addresses: a stale one sends the phone to the wrong place.
   const moved = changedHosts(pairing, deck)?.join(",") ?? null;
-  const renewedFor = useRef<string | null>(null);
+  // A renewal can still come back with the old hosts (the server's network cache lagging), so
+  // each address set gets a second try, but no more (never a renewal loop).
+  const renewedFor = useRef<{ moved: string; tries: number } | null>(null);
   useEffect(() => {
-    if (moved === null || expired || renewedFor.current === moved) return;
-    renewedFor.current = moved;
+    if (moved === null || expired) return;
+    const last = renewedFor.current;
+    const tries = last?.moved === moved ? last.tries : 0;
+    if (tries >= MAX_RENEWALS_PER_ADDRESS_SET) return;
+    renewedFor.current = { moved, tries: tries + 1 };
     void begin();
-  }, [moved, expired, begin]);
+  }, [moved, expired, begin, pairing.code]);
 
   return (
     <div className="pairing" aria-live="polite">

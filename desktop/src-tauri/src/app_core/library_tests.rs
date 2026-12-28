@@ -10,7 +10,7 @@ use sounder_content::{ContentService, Endpoints};
 use sounder_engine::{Engine, EngineConfig};
 use sounder_library::{Library, LibraryChange};
 use sounder_model::deck::ServerMsg;
-use sounder_model::{Clip, ImportOptions, IntegrationSettings, MacroStep, Profile, Settings};
+use sounder_model::{Clip, ImportOptions, IntegrationSettings, MacroStep, PlayOutcome, Profile, Settings};
 use tokio::runtime::Handle;
 
 use super::imports::FREESOUND_KEY_NEEDED;
@@ -22,6 +22,7 @@ use crate::hotkeys::registrar::Registrar;
 use crate::hotkeys::registrar::tests::FakeBackend;
 use crate::hotkeys::{HotkeyHandler, HotkeyService};
 use crate::platform::tests::FakePlatform;
+use crate::playback::Origin;
 
 struct Fixture {
     core: Arc<AppCore>,
@@ -237,7 +238,7 @@ async fn releasing_a_macro_releases_its_random_picks() {
     let started = StartedClips::default();
     started.lock().push("c_pick".into());
     f.core.macro_runs.lock().insert("hk".into(), MacroRun { seq: 1, task: None, started });
-    f.core.holds.lock().clips.insert("c_pick".into(), Hold { held: true, voices: Vec::new() });
+    f.core.holds.lock().clips.insert("c_pick".into(), Hold { held: true, voices: Vec::new(), pressed_at: None });
 
     f.core.macro_released("hk", &steps);
     assert!(!f.core.holds.lock().clips.contains_key("c_pick"), "the picked hold-to-play clip stops");
@@ -254,13 +255,108 @@ async fn a_pick_made_after_the_release_is_released_when_the_run_ends() {
         picks.lock().push("c_late".into());
     });
     f.core.macro_runs.lock().insert("hk".into(), MacroRun { seq: 7, task: Some(task), started });
-    f.core.holds.lock().clips.insert("c_late".into(), Hold { held: true, voices: Vec::new() });
+    f.core.holds.lock().clips.insert("c_late".into(), Hold { held: true, voices: Vec::new(), pressed_at: None });
 
     f.core.macro_released("hk", &steps);
     assert!(f.core.holds.lock().clips.contains_key("c_late"), "not picked yet");
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(!f.core.holds.lock().clips.contains_key("c_late"));
     assert!(!f.core.macro_runs.lock().contains_key("hk"));
+}
+
+/// Start the engine without audio devices (blocks run on a timer).
+fn start_headless(f: &Fixture) {
+    let status = f.core.engine().start_headless(&f.core.settings().audio).unwrap_or_else(|e| panic!("{e}"));
+    assert!(status.running, "{:?}", status.last_error);
+}
+
+/// A hold-to-play clip in a new manual collection; returns (clip, collection id).
+async fn hold_to_play_collection(f: &Fixture) -> (Clip, String) {
+    let clip = import_tone(f, "held").await;
+    let mut patch = sounder_model::ClipPatch::default();
+    let mut settings = clip.settings.clone();
+    settings.playback_mode = sounder_model::PlaybackMode::HoldToPlay;
+    patch.settings = Some(settings);
+    f.core.library().update_clip(&clip.id, &patch).unwrap_or_else(|e| panic!("{e}"));
+    let collection = sounder_model::Collection {
+        id: String::new(),
+        name: "Random".into(),
+        emoji: "🎲".into(),
+        sort: 0,
+        on_deck: false,
+        kind: sounder_model::CollectionKind::Manual { clip_ids: vec![clip.id.clone()] },
+    };
+    let saved = f.core.library().save_collection(&collection).unwrap_or_else(|e| panic!("{e}"));
+    (clip, saved.id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_play_through_the_core_notifies_the_ui_once() {
+    let f = fixture();
+    let clip = import_tone(&f, "tone").await;
+    start_headless(&f);
+    f.core.start_background();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let before = library_events(&f).len();
+
+    let outcome = f.core.play(&clip.id, Origin::Ui).unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(outcome, PlayOutcome::Started { .. }), "{outcome:?}");
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(library_events(&f).len(), before + 1, "one notification after the coalescing window");
+    let played = f.core.library().get_clip(&clip.id).unwrap_or_else(|e| panic!("{e}")).unwrap_or_else(|| panic!("gone"));
+    assert_eq!(played.play_count, 1);
+    f.core.engine().stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_pick_of_an_earlier_run_is_handed_to_the_newer_press() {
+    let f = fixture();
+    let newer = StartedClips::default();
+    newer.lock().push("c_newer".into());
+    let pending = tokio::spawn(async {});
+    f.core.macro_runs.lock().insert("hk".into(), MacroRun { seq: 2, task: Some(pending), started: newer.clone() });
+
+    // Run 1 finished after run 2 was pressed and is still held: run 2's release takes its pick.
+    let release = f.core.finish_macro_run("hk", 1, vec!["c_static".into()], vec!["c_late".into(), "c_newer".into()]);
+    assert!(release.is_empty(), "{release:?}");
+    assert_eq!(*newer.lock(), ["c_newer", "c_late"]);
+    assert!(f.core.macro_runs.lock().contains_key("hk"));
+
+    // Run 2 was released too: run 1 releases its own clips now.
+    f.core.macro_runs.lock().get_mut("hk").map(|run| run.task.take());
+    let release = f.core.finish_macro_run("hk", 1, vec!["c_static".into()], vec!["c_late".into()]);
+    assert_eq!(release, ["c_static", "c_late"]);
+
+    // The latest run itself finishing: its entry goes away.
+    let release = f.core.finish_macro_run("hk", 2, Vec::new(), vec!["c_newer".into()]);
+    assert_eq!(release, ["c_newer"]);
+    assert!(!f.core.macro_runs.lock().contains_key("hk"));
+}
+
+/// The real press → `PlayRandom` → hold → release path (a one-clip collection, so both runs
+/// pick the same clip; the hand-over itself is covered above).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_random_pick_of_an_earlier_press_is_released_with_the_newer_press() {
+    let mut settings = Settings::default();
+    settings.playback.spam_guard.enabled = false;
+    let f = fixture_with(settings, None);
+    let (clip, collection_id) = hold_to_play_collection(&f).await;
+    start_headless(&f);
+    let steps = Arc::new(vec![MacroStep::Wait { ms: 80 }, MacroStep::PlayRandom { collection_id }]);
+
+    // Tap, then press again before the first run made its pick.
+    f.core.macro_pressed("hk", "Random", steps.clone());
+    f.core.macro_released("hk", &steps);
+    f.core.macro_pressed("hk", "Random", steps.clone());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(f.core.holds.lock().clips.get(&clip.id).is_some_and(|h| h.held), "the second press still holds");
+
+    // Releasing the second press releases every pick, including the first run's late one.
+    f.core.macro_released("hk", &steps);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!f.core.holds.lock().clips.contains_key(&clip.id), "{:?}", f.core.holds.lock().clips);
+    assert!(!f.core.macro_runs.lock().contains_key("hk"));
+    f.core.engine().stop();
 }
 
 // ---------- Freesound links ----------

@@ -5,6 +5,7 @@ use std::time::Instant;
 use sounder_engine::{PlayRequest, Route, VolumeTarget};
 use sounder_model::deck::ServerMsg;
 use sounder_model::{ClipId, OverlapPolicy, PlayOutcome, PlaybackMode, PlaybackState, ToastLevel};
+use sounder_server::PressedClip;
 
 use super::{AppCore, CoreError, CoreResult};
 use crate::hotkeys::macros::MacroTarget;
@@ -144,14 +145,20 @@ impl AppCore {
         }
     }
 
-    /// Release the hold-to-play clips among `clip_ids` that are still held, e.g. after the deck
-    /// that pressed them disconnected. Unlike [`AppCore::release_clip`], a clip that is not held
-    /// is left alone (no early release is noted for a press that may come from another trigger).
-    pub(super) fn release_held_clips(&self, clip_ids: &[ClipId]) {
-        for clip_id in clip_ids {
-            let held = self.holds.lock().clips.get(clip_id).is_some_and(|h| h.held);
-            if held {
-                self.release_clip(clip_id);
+    /// Release the hold-to-play clips a disconnected deck still pressed. Unlike
+    /// [`AppCore::release_clip`], a clip that is not held is left alone (no early release is
+    /// noted for a press that may come from another trigger), and so is a hold that a newer
+    /// press (another deck connection, a hotkey) restarted after the dropped one was handled.
+    pub(super) fn release_held_clips(&self, pressed: &[PressedClip]) {
+        for clip in pressed {
+            let ours = self
+                .holds
+                .lock()
+                .clips
+                .get(&clip.clip_id)
+                .is_some_and(|h| h.held && h.pressed_at.is_none_or(|at| at <= clip.handled_at));
+            if ours {
+                self.release_clip(&clip.clip_id);
             }
         }
     }

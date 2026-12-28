@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use parking_lot::{Mutex, RwLock};
 use sounder_model::deck::{ClientMsg, DeckState, ErrorCode, ServerMsg};
-use sounder_model::{ClipId, DeckInfo, DeviceId, PairingInfo, PlayOutcome, Settings, ToastLevel};
-use sounder_server::{DeckBackend, DeckServer, ServerConfig};
+use sounder_model::{DeckInfo, DeviceId, PairingInfo, PlayOutcome, Settings, ToastLevel};
+use sounder_server::{DeckBackend, DeckServer, PressedClip, ServerConfig};
 
 use super::{AppCore, CoreError, CoreResult, now_ms};
 use crate::deck_sync::{DeckInfoInput, DeviceStatus, deck_info, deck_presets, deck_state, merge_devices};
@@ -261,6 +261,9 @@ impl AppCore {
             let message = self.deck.last_error.lock().clone().unwrap_or_else(|| "The deck server is not running.".into());
             return Err(CoreError::Failed(message));
         };
+        // The server polls the network every few seconds; a lease that just arrived (resume from
+        // sleep) must still make it into the QR code.
+        server.refresh_network().await;
         let info = server.begin_pairing(PAIRING_TTL);
         if let Some(me) = self.arc() {
             self.rt.spawn(async move {
@@ -483,10 +486,10 @@ impl DeckBackend for DeckBridge {
         }
     }
 
-    fn release_pressed(&self, device_id: &str, clip_ids: Vec<ClipId>) {
+    fn release_pressed(&self, device_id: &str, pressed: Vec<PressedClip>) {
         if let Some(core) = self.core() {
-            tracing::debug!(device = device_id, clips = clip_ids.len(), "deck dropped; releasing held clips");
-            core.release_held_clips(&clip_ids);
+            tracing::debug!(device = device_id, clips = pressed.len(), "deck dropped; releasing held clips");
+            core.release_held_clips(&pressed);
         }
     }
 

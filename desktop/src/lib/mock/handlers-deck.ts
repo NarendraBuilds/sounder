@@ -51,13 +51,14 @@ export function deckHandlers(s: MockState): HandlerGroup<DeckCommands> {
       const code = randomCode();
       const port = s.settings.deck.port;
       const serverName = s.settings.deck.serverName ?? s.deck.serverName;
-      const uri = `sounder://pair?v=1&h=${encodeURIComponent(s.deck.addresses.join(","))}&p=${port}&c=${code}&fp=${s.deck.certSha256}&id=${s.deck.serverId}&n=${encodeURIComponent(serverName)}`;
+      const hosts = [...(s.pairingHosts ?? s.deck.addresses)];
+      const uri = `sounder://pair?v=1&h=${encodeURIComponent(hosts.join(","))}&p=${port}&c=${code}&fp=${s.deck.certSha256}&id=${s.deck.serverId}&n=${encodeURIComponent(serverName)}`;
       const info: PairingInfo = {
         code,
         uri,
         qrSvg: placeholderQrSvg(uri),
         expiresAt: s.now() + PAIRING_WINDOW_MS,
-        hosts: [...s.deck.addresses],
+        hosts,
         port,
         fingerprintShort: shortFingerprint(s.deck.certSha256),
       };

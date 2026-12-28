@@ -72,6 +72,32 @@ impl AppCore {
     pub fn set_hotkeys_suspended(&self, suspended: bool) {
         self.hotkeys.set_suspended(suspended);
     }
+
+    /// A released macro run (`seq`) finished: which of its clips (`clips` = its `PlayClip` ids,
+    /// `picked` = its `PlayRandom` picks) to release now.
+    ///
+    /// If the hotkey was pressed again and is still held, the newer run's release takes over this
+    /// run's picks (its `PlayClip` ids are the same), so a late pick is never orphaned.
+    pub(super) fn finish_macro_run(&self, hotkey_id: &str, seq: u64, clips: Vec<String>, picked: Vec<String>) -> Vec<String> {
+        let mut runs = self.macro_runs.lock();
+        match runs.get(hotkey_id) {
+            Some(latest) if latest.seq == seq => {
+                runs.remove(hotkey_id);
+            }
+            Some(latest) if latest.task.is_some() => {
+                let mut newer = latest.started.lock();
+                for clip in picked {
+                    if !newer.contains(&clip) {
+                        newer.push(clip);
+                    }
+                }
+                return Vec::new();
+            }
+            // The newer press was released too (or the run is gone): nothing holds these clips.
+            _ => {}
+        }
+        clips.into_iter().chain(picked).collect()
+    }
 }
 
 impl HotkeyHandler for AppCore {
@@ -114,17 +140,16 @@ impl HotkeyHandler for AppCore {
             self.release_clip(clip_id);
         }
         // Plays still in flight (a `PlayRandom` may not have picked yet) start after this
-        // release; release them once the run is done, unless the hotkey was pressed again.
+        // release; release them once the run is done.
         let (Some((seq, task, started)), Some(me)) = (pending, self.arc()) else { return };
         let hotkey_id = hotkey_id.to_string();
         self.rt.spawn(async move {
             let _ = task.await;
-            let latest = me.macro_runs.lock().get(&hotkey_id).map(|run| run.seq);
-            if latest == Some(seq) {
-                me.macro_runs.lock().remove(&hotkey_id);
-                let picked = started.lock().clone();
+            let picked = started.lock().clone();
+            let release = me.finish_macro_run(&hotkey_id, seq, clips, picked);
+            if !release.is_empty() {
                 let _ = tokio::task::spawn_blocking(move || {
-                    for clip_id in clips.iter().chain(&picked) {
+                    for clip_id in &release {
                         me.release_clip(clip_id);
                     }
                 })

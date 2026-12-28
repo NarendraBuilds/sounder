@@ -13,7 +13,7 @@ use sounder_model::{
     ClipQuery, DEFAULT_PROFILE_ID, EngineStatus, FreesoundHit, Hotkey, ImportOptions, License, MacroStep,
     PlayOutcome, Settings, Trigger, VALORANT_PROFILE_ID,
 };
-use sounder_server::DeckBackend;
+use sounder_server::{DeckBackend, PressedClip};
 use tokio::runtime::Handle;
 
 use super::{AppCore, CoreError, CoreParts, DeckBridge, Holds, EARLY_RELEASE_TTL};
@@ -152,10 +152,37 @@ async fn starting_without_audio_devices_reports_the_error() {
 async fn device_changes_push_the_new_device_list() {
     let f = fixture();
     f.core.on_devices_changed();
+    // The enumeration runs off the engine-event pump thread.
+    settle().await;
     let pushed = f.sink.named(EV_DEVICES);
     assert_eq!(pushed.len(), 1, "{pushed:?}");
     assert!(pushed[0]["inputs"].is_array() && pushed[0]["outputs"].is_array(), "{:?}", pushed[0]);
     assert!(pushed[0]["virtualCableInstalled"].is_boolean(), "{:?}", pushed[0]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_explicit_fx_change_or_panic_ends_a_preset_audition() {
+    let f = fixture();
+    f.core.audition_chain(Some(sounder_model::ChainSpec::default())).unwrap();
+    assert!(f.core.auditioning());
+    f.core.set_fx_enabled(false);
+    assert!(!f.core.auditioning(), "FX off (tray, hotkey, deck) must end the audition");
+
+    f.core.audition_chain(Some(sounder_model::ChainSpec::default())).unwrap();
+    let mut s = f.core.settings();
+    s.voice.fx_enabled = !s.voice.fx_enabled;
+    f.core.update_settings(s);
+    assert!(!f.core.auditioning(), "an FX change through settings ends it too");
+
+    f.core.audition_chain(Some(sounder_model::ChainSpec::default())).unwrap();
+    f.core.panic();
+    assert!(!f.core.auditioning());
+
+    f.core.audition_chain(Some(sounder_model::ChainSpec::default())).unwrap();
+    f.core.end_audition();
+    assert!(!f.core.auditioning(), "hiding the window to the tray calls end_audition");
+    f.core.audition_chain(None).unwrap();
+    assert!(!f.core.auditioning());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -413,12 +440,24 @@ async fn deck_bridge_outliving_the_core_degrades() {
 async fn a_dropped_deck_releases_only_the_clips_still_held() {
     let f = fixture();
     let bridge = DeckBridge::new(&f.core);
+    let pressed = |clip_id: &str, handled_at: Instant| PressedClip { clip_id: clip_id.into(), handled_at };
     assert!(f.core.holds.lock().begin("c_held", Instant::now()));
     // The phone lost Wi-Fi with a finger on `c_held`; `c_tap` was a plain play.
-    bridge.release_pressed("d_1", vec!["c_held".into(), "c_tap".into()]);
-    let holds = f.core.holds.lock();
-    assert!(!holds.clips.contains_key("c_held"), "the hold ended");
-    assert!(holds.early.is_empty(), "no early release is noted for clips that were not held");
+    let now = Instant::now();
+    bridge.release_pressed("d_1", vec![pressed("c_held", now), pressed("c_tap", now)]);
+    {
+        let holds = f.core.holds.lock();
+        assert!(!holds.clips.contains_key("c_held"), "the hold ended");
+        assert!(holds.early.is_empty(), "no early release is noted for clips that were not held");
+    }
+
+    // The phone reconnected and pressed `c_held` again before the old connection timed out:
+    // the stale connection must not end the newer hold.
+    let stale = Instant::now();
+    std::thread::sleep(Duration::from_millis(2));
+    assert!(f.core.holds.lock().begin("c_held", Instant::now()));
+    bridge.release_pressed("d_1", vec![pressed("c_held", stale)]);
+    assert!(f.core.holds.lock().clips.get("c_held").is_some_and(|h| h.held), "the newer press keeps holding");
 }
 
 // ---------- explore & import ----------
@@ -568,10 +607,10 @@ async fn library_changes_are_forwarded_from_the_library() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs sounder-engine and audio devices"]
 async fn a_hold_to_play_clip_stops_on_release() {
     let f = fixture();
-    let status = f.core.start_engine();
+    // No audio devices needed: the headless engine runs blocks on a timer.
+    let status = f.core.engine().start_headless(&f.core.settings().audio).unwrap_or_else(|e| panic!("{e}"));
     assert!(status.running, "{:?}", status.last_error);
     let wav = f._dir.path().join("tone.wav");
     write_tone(&wav);

@@ -13,7 +13,7 @@ use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use sounder_model::deck::{ClientMsg, ErrorCode, ServerMsg, close_code};
-use sounder_model::{ClipId, DECK_PROTOCOL_VERSION, DeviceId};
+use sounder_model::{DECK_PROTOCOL_VERSION, DeviceId};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -22,6 +22,7 @@ use crate::pairing::PairOutcome;
 use crate::protocol::{self, Incoming};
 use crate::registry::{AuthRefused, CLOSE_INTERNAL, CLOSE_NORMAL, CLOSE_TRY_AGAIN, Conn, InsertError, Outbound};
 use crate::shared::{Shared, now_ms};
+use crate::PressedClip;
 
 /// `preview` requests rendered concurrently per connection; further ones are handled in line.
 const MAX_CONCURRENT_PREVIEWS: usize = 2;
@@ -117,7 +118,7 @@ struct Session {
     device_id: Option<DeviceId>,
     previews: Arc<Semaphore>,
     /// Clips played and not yet released or stopped on this connection, oldest first.
-    pressed: Vec<ClipId>,
+    pressed: Vec<PressedClip>,
 }
 
 impl Session {
@@ -350,17 +351,17 @@ impl Session {
     }
 
     /// Remember which clips this connection holds down, so they can be released if it drops.
+    /// Called after the backend handled `msg`.
     fn track_press(&mut self, msg: &ClientMsg) {
         match msg {
             ClientMsg::Play { clip_id } => {
-                if !self.pressed.contains(clip_id) {
-                    if self.pressed.len() >= MAX_PRESSED {
-                        self.pressed.remove(0);
-                    }
-                    self.pressed.push(clip_id.clone());
+                self.pressed.retain(|p| &p.clip_id != clip_id);
+                if self.pressed.len() >= MAX_PRESSED {
+                    self.pressed.remove(0);
                 }
+                self.pressed.push(PressedClip { clip_id: clip_id.clone(), handled_at: std::time::Instant::now() });
             }
-            ClientMsg::Release { clip_id } | ClientMsg::Stop { clip_id } => self.pressed.retain(|c| c != clip_id),
+            ClientMsg::Release { clip_id } | ClientMsg::Stop { clip_id } => self.pressed.retain(|p| &p.clip_id != clip_id),
             ClientMsg::StopAll | ClientMsg::Panic => self.pressed.clear(),
             _ => {}
         }
@@ -407,8 +408,16 @@ impl Session {
                 }
             }
             msg => {
-                self.track_press(&msg);
+                let tracked = matches!(
+                    msg,
+                    ClientMsg::Play { .. } | ClientMsg::Release { .. } | ClientMsg::Stop { .. } | ClientMsg::StopAll | ClientMsg::Panic
+                )
+                .then(|| msg.clone());
                 dispatch(self.shared.clone(), self.conn.clone(), device_id.to_owned(), msg).await;
+                // After the backend handled it: a press's hold began before `handled_at`.
+                if let Some(msg) = tracked {
+                    self.track_press(&msg);
+                }
             }
         }
     }
@@ -452,9 +461,9 @@ impl Session {
             && !self.pressed.is_empty()
         {
             let backend = self.shared.backend.clone();
-            let clip_ids = std::mem::take(&mut self.pressed);
-            tracing::debug!(conn = self.conn.id(), device = %device_id, clips = clip_ids.len(), "releasing pressed clips");
-            tokio::task::spawn_blocking(move || backend.release_pressed(&device_id, clip_ids));
+            let pressed = std::mem::take(&mut self.pressed);
+            tracing::debug!(conn = self.conn.id(), device = %device_id, clips = pressed.len(), "releasing pressed clips");
+            tokio::task::spawn_blocking(move || backend.release_pressed(&device_id, pressed));
         }
         if !io.writer_done && tokio::time::timeout(grace, &mut io.writer).await.is_err() {
             tracing::debug!(conn = self.conn.id(), "deck client not reading; dropping the connection");

@@ -149,9 +149,14 @@ pub fn on_window_event(window: &Window<Wry>, event: &WindowEvent) {
     if window.label() != MAIN_WINDOW {
         return;
     }
-    let close_to_tray = window.app_handle().try_state::<Arc<AppCore>>().is_some_and(|c| c.settings().ui.close_to_tray);
-    if close_to_tray {
+    let core = window.app_handle().try_state::<Arc<AppCore>>().map(|c| c.inner().clone());
+    if core.as_ref().is_some_and(|c| c.settings().ui.close_to_tray) {
         api.prevent_close();
+        // A hidden window keeps the React tree (and an open preset editor) mounted: stop the
+        // audition so the tray's "FX off" stays true. The editor resumes it when shown again.
+        if let Some(core) = &core {
+            core.end_audition();
+        }
         if let Err(e) = window.hide() {
             tracing::warn!("could not hide the window: {e}");
         }

@@ -10,7 +10,7 @@ import { useApp } from "../src/store/app";
 import { useData } from "../src/store/data";
 import { usePlayback } from "../src/store/live";
 import { CableStep, MicStep } from "../src/views/onboarding/steps";
-import { AudioPanel } from "../src/views/settings/AudioPanel";
+import { AudioPanel, virtualDefaultOutput } from "../src/views/settings/AudioPanel";
 import { PresetEditor } from "../src/views/voice/PresetEditor";
 import { actAsync, boot, renderUi, settle, shutdown, TEST_MOCK_OPTIONS } from "./helpers";
 
@@ -173,6 +173,25 @@ describe("audio devices", () => {
     expect(h.calls("open_sound_settings").length).toBe(1);
   });
 
+  test("a default playback device that only looks virtual does not raise the warning", async () => {
+    const h = await boot();
+    const base = h.mock.state.devices();
+    const surround = { ...base.outputs[0]!, name: "Speakers (HyperX Virtual Surround Sound)", isDefault: true, isVirtual: true };
+    const devices: AudioDevices = { ...base, outputs: [...base.outputs.map((d) => ({ ...d, isDefault: false })), surround] };
+    expect(virtualDefaultOutput(devices, CABLE_INPUT)).toBeNull();
+    expect(virtualDefaultOutput(cableIsDefault(base), CABLE_INPUT)?.name).toBe(CABLE_INPUT);
+    expect(virtualDefaultOutput(cableIsDefault(base), null)).toBeNull();
+
+    h.mock.state.devices = () => devices;
+    await renderUi(<AudioPanel />);
+    await act(async () => {
+      h.mock.state.emit("app://devices", devices);
+      await Promise.resolve();
+    });
+    await settle();
+    expect(screen.queryByText(/is your Windows default playback device/) === null).toBe(true);
+  });
+
   test("onboarding's virtual-mic step warns about a virtual default output; the mic step suggests a headset", async () => {
     const h = await boot({ onboardingComplete: false });
     const devices = cableIsDefault(h.mock.state.devices());
@@ -202,5 +221,35 @@ describe("preset audition", () => {
     expect(useApp.getState().state?.settings.voice.fxEnabled).toBe(true);
     await renderUi(<PresetEditor preset={preset} onClose={() => undefined} />);
     expect(screen.queryByRole("note") === null).toBe(true);
+  });
+
+  test("hiding the window stops the audition, showing it resumes, closing reverts last", async () => {
+    const h = await boot();
+    const preset = useData.getState().presets.find((p) => p.builtin)!;
+    const setVisibility = (v: DocumentVisibilityState) => {
+      Object.defineProperty(document, "visibilityState", { value: v, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const chains = () => h.calls("audition_chain").map((c) => (c as { chain: unknown }).chain);
+    try {
+      h.clearCalls();
+      const view = await renderUi(<PresetEditor preset={preset} onClose={() => undefined} />);
+      await settle();
+      expect(chains()).toEqual([preset.chain]);
+
+      await actAsync(() => setVisibility("hidden"));
+      await settle();
+      expect(chains().at(-1)).toBeNull();
+      await actAsync(() => setVisibility("visible"));
+      await settle();
+      expect(chains().at(-1)).toEqual(preset.chain);
+
+      // Closing right after a send: the revert is issued only after the send finished.
+      view.unmount();
+      await settle();
+      expect(chains().at(-1)).toBeNull();
+    } finally {
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    }
   });
 });

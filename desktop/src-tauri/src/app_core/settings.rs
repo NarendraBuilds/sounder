@@ -50,6 +50,7 @@ impl AppCore {
             }
         }
         if diff.fx_enabled {
+            self.end_audition();
             self.engine.set_fx_enabled(new.voice.fx_enabled);
             self.sink.fx_changed(new.voice.fx_enabled);
         }

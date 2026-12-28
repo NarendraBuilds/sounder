@@ -6,7 +6,7 @@ import { useApp } from "../src/store/app";
 import { useToasts } from "../src/store/toasts";
 import { useUi } from "../src/store/ui";
 import { DeckView, groupFingerprint, parsePort } from "../src/views/deck/DeckView";
-import { PRIVATE_NETWORK_FIX, changedHosts, groupCode, qrDataUrl } from "../src/views/deck/PairingPanel";
+import { MAX_RENEWALS_PER_ADDRESS_SET, PRIVATE_NETWORK_FIX, changedHosts, groupCode, qrDataUrl } from "../src/views/deck/PairingPanel";
 import { actAsync, boot, renderUi, settle, shutdown, type Harness } from "./helpers";
 
 afterEach(shutdown);
@@ -140,6 +140,26 @@ describe("deck pairing", () => {
     await actAsync(() => h.mock.state.emitState());
     await settle(300);
     expect(h.calls("begin_pairing")).toEqual([{}]);
+  });
+
+  test("a renewal that comes back with stale hosts is retried once, never in a loop", async () => {
+    const h = await bootDeck({ autoPairAfterMs: null });
+    await renderUi(<DeckView />);
+    // The server's network cache still has no address when the window opens.
+    h.mock.state.pairingHosts = [];
+    await actAsync(() => fireEvent.click(screen.getByRole("button", { name: /Pair a phone/ })));
+    await settle(600);
+    expect(useUi.getState().pairing?.hosts).toEqual([]);
+    expect(h.calls("begin_pairing").length).toBe(1 + MAX_RENEWALS_PER_ADDRESS_SET);
+
+    // The cache catches up: one more renewal for the new set gets the right hosts.
+    h.clearCalls();
+    h.mock.state.pairingHosts = null;
+    h.mock.state.deck.addresses = ["192.168.1.20"];
+    await actAsync(() => h.mock.state.emitState());
+    await settle(300);
+    expect(h.calls("begin_pairing").length).toBe(1);
+    expect(useUi.getState().pairing?.hosts).toEqual(["192.168.1.20"]);
   });
 
   test("changedHosts compares the code's hosts with the listening server's", () => {

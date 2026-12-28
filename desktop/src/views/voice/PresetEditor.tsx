@@ -97,11 +97,26 @@ export function PresetEditor({ preset, onClose }: PresetEditorProps) {
   const dirty = JSON.stringify(draft) !== JSON.stringify(preset);
   const closed = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chainNow = useRef(draft.chain);
+  chainNow.current = draft.chain;
+  // The backend runs each audition call on a blocking thread, so two in-flight calls can finish in
+  // either order. Chaining them here keeps the order: the closing revert always lands last.
+  const pending = useRef<Promise<unknown>>(Promise.resolve());
+  const inOrder = <T,>(call: () => Promise<T>): Promise<T> => {
+    const next = pending.current.then(call, call);
+    pending.current = next.catch(() => undefined);
+    return next;
+  };
 
   const send = (chain: ChainSpec) => {
-    void run(api.auditionChain(chain), { errorPrefix: "Couldn't audition chain" }).then((ms) => {
+    void inOrder(() => run(api.auditionChain(chain), { errorPrefix: "Couldn't audition chain" })).then((ms) => {
       if (ms !== undefined && !closed.current) setLatency(ms);
     });
+  };
+  const stopAudition = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    void inOrder(() => run(api.auditionChain(null), { silent: true }));
   };
 
   /** Debounced live audition (a pending call is dropped, not flushed, when the editor closes). */
@@ -114,14 +129,20 @@ export function PresetEditor({ preset, onClose }: PresetEditorProps) {
   };
 
   // Start auditioning the opened preset; revert to the active preset when the editor goes away.
+  // A hidden window (closed to the tray) stops auditioning; showing it again resumes with the draft.
   useEffect(() => {
     closed.current = false;
     send(preset.chain);
+    const onVisibility = () => {
+      if (closed.current) return;
+      if (document.visibilityState === "hidden") stopAudition();
+      else send(chainNow.current);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       closed.current = true;
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = null;
-      void run(api.auditionChain(null), { silent: true });
+      document.removeEventListener("visibilitychange", onVisibility);
+      stopAudition();
     };
   }, [preset.id]);
 
