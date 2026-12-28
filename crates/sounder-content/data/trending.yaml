@@ -1,0 +1,488 @@
+# Curated "Trending this week" feed (PRD FR-7.4): metadata and links only — no audio is hosted
+# or bundled. Every link is a *search* URL on the item's source (never a guessed item page), so
+# links can't rot or point at the wrong upload; the user picks the exact clip and imports it.
+#
+# trendPeriod: "classic" (evergreen) or the ISO week it trended ("2026-W53" = 28 Dec 2026 – 3 Jan 2027).
+# Week 2026-W53 entries come from the Myinstants trending lists (US and India) on 2026-12-28.
+# tags: stored facets only; category and era hold a single value.
+updatedAt: "2026-12-28"
+trending:
+  # ------------------------------------------------------------ trending 2026-W53
+  - id: vine-boom
+    title: Vine Boom
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=vine+boom
+    trendPeriod: "2026-W53"
+    emoji: "💥"
+    description: The bass "boom" dropped after every awkward pause. Still at the top of the trending list.
+    tags: {category: [memes], memeType: [reaction, vine-classic], mood: [funny], era: [trending], language: [en]}
+
+  - id: faaah
+    title: FAAAH
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=faaah
+    trendPeriod: "2026-W53"
+    emoji: "😩"
+    description: A long, pained "faaah" for missed shots and everyday fails.
+    tags: {category: [memes], memeType: [reaction, fail-sad], mood: [funny], era: [trending], language: [en]}
+
+  - id: huss-huss-phonk
+    title: HUSS HUSS HUSS (phonk)
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=huss+huss
+    trendPeriod: "2026-W53"
+    emoji: "🚗"
+    description: Phonk drop used under edits and slow-motion "aura" moments.
+    tags: {category: [memes], memeType: [music-sting], mood: [hype], era: [trending]}
+
+  - id: rizz-sound
+    title: Rizz sound effect
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=rizz
+    trendPeriod: "2026-W53"
+    emoji: "😏"
+    description: The eyebrow-raise sting for smooth (or painfully unsmooth) lines.
+    tags: {category: [memes], memeType: [music-sting, tts-brainrot], mood: [funny, cringe], era: [trending]}
+
+  - id: nuagghhhh-scream
+    title: NUAGGHHHH scream
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=nuagghhhh
+    trendPeriod: "2026-W53"
+    emoji: "😱"
+    description: A sudden, absurd scream. Short and loud — mind the volume.
+    tags: {category: [memes], memeType: [scare, confusion-absurd], mood: [funny], era: [trending]}
+
+  - id: anime-wow
+    title: Anime "WOW"
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=anime+wow
+    trendPeriod: "2026-W53"
+    emoji: "🤩"
+    description: The over-the-top anime "wow" for anything mildly impressive.
+    tags: {category: [memes], memeType: [anime, reaction], mood: [funny, wholesome], era: [trending], language: [ja]}
+
+  - id: gta-6-ringtone
+    title: GTA 6 ringtone
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=gta+6
+    trendPeriod: "2026-W53"
+    emoji: "📱"
+    description: The phone ringtone from the GTA VI trailers, used as a hype sting.
+    tags: {category: [memes], memeType: [gaming, music-sting], mood: [hype], era: [trending]}
+
+  - id: among-us-role-reveal
+    title: Among Us role reveal
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=among+us+role+reveal
+    trendPeriod: "2026-W53"
+    emoji: "📮"
+    description: The crewmate/impostor reveal sting — for exposing someone.
+    tags: {category: [memes], memeType: [gaming, suspense], mood: [funny], era: [trending]}
+
+  - id: samsung-bass-boosted-alarm
+    title: Samsung alarm (bass boosted)
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=samsung+bass+boosted
+    trendPeriod: "2026-W53"
+    emoji: "⏰"
+    description: The Samsung "Over the Horizon" alarm, distorted to oblivion. Very loud.
+    tags: {category: [memes], memeType: [bass-boosted], mood: [funny], era: [trending]}
+
+  - id: spongebob-fail
+    title: SpongeBob fail
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=spongebob+fail
+    trendPeriod: "2026-W53"
+    emoji: "🧽"
+    description: The SpongeBob fail/disappointment sting.
+    tags: {category: [memes], memeType: [fail-sad, movie-tv], mood: [sad, funny], era: [trending], language: [en]}
+
+  - id: metal-gear-alert
+    title: Metal Gear alert "!"
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=metal+gear+alert
+    trendPeriod: "2026-W53"
+    emoji: "❗"
+    description: The Metal Gear Solid "you've been spotted" alert.
+    tags: {category: [memes], memeType: [gaming, suspense], mood: [funny], era: [trending]}
+
+  - id: capcut-explosion
+    title: CapCut explosion
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=capcut+explosion
+    trendPeriod: "2026-W53"
+    emoji: "🎆"
+    description: The explosion effect from countless CapCut edits.
+    tags: {category: [memes], memeType: [reaction], mood: [hype], era: [trending]}
+
+  - id: bruh
+    title: Bruh
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=bruh
+    trendPeriod: "2026-W53"
+    emoji: "😐"
+    description: The all-purpose deadpan "bruh". An evergreen that keeps re-entering the charts.
+    tags: {category: [memes], memeType: [reaction], mood: [sarcastic], era: [classic], language: [en]}
+
+  - id: sad-violin
+    title: Sad violin
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=sad+violin
+    trendPeriod: "2026-W53"
+    emoji: "🎻"
+    description: The world's smallest violin, playing just for you.
+    tags: {category: [memes], memeType: [fail-sad], mood: [sad, sarcastic], era: [classic]}
+
+  - id: are-baap-re-yaad-aya
+    title: Are baap re, yaad aaya
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=are+baap+re
+    trendPeriod: "2026-W53"
+    emoji: "😳"
+    description: Hindi "oh no, I just remembered!" reaction, trending in India.
+    tags: {category: [memes], memeType: [regional-desi, reaction], mood: [funny], era: [trending], language: [hi]}
+
+  - id: alag-hi-level-ka-banda
+    title: Matlab wo alag hi level ka banda tha
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=alag+hi+level
+    trendPeriod: "2026-W53"
+    emoji: "🫡"
+    description: Hindi "that guy was on another level" — for legendary plays.
+    tags: {category: [memes], memeType: [regional-desi, hype-victory], mood: [hype, funny], era: [trending], language: [hi]}
+
+  # ------------------------------------------------------------ evergreen classics
+  - id: mlg-airhorn
+    title: MLG airhorn
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=airhorn
+    trendPeriod: classic
+    emoji: "📯"
+    description: The airhorn blast from MLG montage parodies.
+    tags: {category: [memes], memeType: [hype-victory], mood: [hype], era: [classic]}
+
+  - id: emotional-damage
+    title: Emotional damage
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=emotional+damage
+    trendPeriod: classic
+    emoji: "💔"
+    description: Steven He's "EMOTIONAL DAMAGE!" for a perfectly landed roast.
+    tags: {category: [memes], memeType: [taunt-roast], mood: [toxic-lite, funny], era: [2020s], language: [en]}
+
+  - id: metal-pipe
+    title: Metal pipe falling
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=metal+pipe
+    trendPeriod: classic
+    emoji: "🔩"
+    description: An absurdly loud clang for anything that goes wrong out of nowhere.
+    tags: {category: [memes], memeType: [reaction, confusion-absurd], mood: [funny], era: [2020s]}
+
+  - id: moye-moye
+    title: Moye moye
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=moye+moye
+    trendPeriod: classic
+    emoji: "🥲"
+    description: The Serbian song "Dzanum" turned India's go-to sad-fail meme.
+    tags: {category: [memes], memeType: [fail-sad, regional-desi], mood: [sad, funny], era: [2020s], language: [other]}
+
+  - id: inception-bwaaa
+    title: Inception BWAAA
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=inception
+    trendPeriod: classic
+    emoji: "📯"
+    description: The deep brass "braam" from the Inception trailer, for dramatic reveals.
+    tags: {category: [memes], memeType: [suspense, movie-tv], mood: [hype], era: [classic]}
+
+  - id: jeopardy-think-music
+    title: Jeopardy! think music
+    sourceId: youtube
+    url: https://www.youtube.com/results?search_query=jeopardy+think+music
+    trendPeriod: classic
+    emoji: "🤔"
+    description: The 30-second thinking jingle — for slow answers and long loading screens.
+    tags: {category: [memes], memeType: [suspense, music-sting], mood: [sarcastic], era: [classic]}
+
+  - id: huh-cat
+    title: Huh? cat
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=huh+cat
+    trendPeriod: classic
+    emoji: "🐱"
+    description: The confused cat "huh?" for anything that makes no sense.
+    tags: {category: [memes], memeType: [confusion-absurd], mood: [funny], era: [2020s]}
+
+  - id: bing-chilling
+    title: Bing chilling
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=bing+chilling
+    trendPeriod: classic
+    emoji: "🍦"
+    description: John Cena's Mandarin ice-cream clip, the absurdist classic.
+    tags: {category: [memes], memeType: [confusion-absurd], mood: [funny], era: [2020s], language: [other]}
+
+  - id: kids-yay
+    title: Kids cheering "Yay!"
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=kids+yay
+    trendPeriod: classic
+    emoji: "🎉"
+    description: A crowd of kids cheering — wholesome celebration.
+    tags: {category: [memes], memeType: [wholesome, hype-victory], mood: [wholesome], era: [classic]}
+
+  - id: crowd-aww
+    title: Crowd "aww"
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=aww
+    trendPeriod: classic
+    emoji: "🥰"
+    description: A sitcom-audience "aww" for cute (or pitiful) moments.
+    tags: {category: [memes], memeType: [wholesome], mood: [wholesome, sarcastic], era: [classic]}
+
+  - id: fnaf-jumpscare
+    title: FNAF jumpscare
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=fnaf+jumpscare
+    trendPeriod: classic
+    emoji: "👻"
+    description: The Five Nights at Freddy's jumpscare scream. Loud — Sounder limits scare clips.
+    tags: {category: [memes], memeType: [scare, gaming], mood: [scary], era: [classic]}
+
+  - id: lets-gooo
+    title: Let's gooo
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=lets+go
+    trendPeriod: classic
+    emoji: "🔥"
+    description: Pure hype for clutches and wins.
+    tags: {category: [memes], memeType: [hype-victory], mood: [hype], era: [2020s], language: [en]}
+
+  - id: sheesh
+    title: Sheesh
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=sheesh
+    trendPeriod: classic
+    emoji: "🥶"
+    description: The drawn-out "sheeeesh" for anything impressive.
+    tags: {category: [memes], memeType: [hype-victory], mood: [hype], era: [2020s], language: [en]}
+
+  - id: skill-issue
+    title: Skill issue
+    sourceId: youtube
+    url: https://www.youtube.com/results?search_query=skill+issue+sound+effect
+    trendPeriod: classic
+    emoji: "🫵"
+    description: Two words, maximum damage. Friendly trash talk only.
+    tags: {category: [memes], memeType: [taunt-roast], mood: [toxic-lite, sarcastic], era: [2020s], language: [en]}
+
+  - id: directed-by-robert-b-weide
+    title: Directed by Robert B. Weide
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=directed+by+robert
+    trendPeriod: classic
+    emoji: "🎬"
+    description: The Curb Your Enthusiasm credits theme for awkward endings.
+    tags: {category: [memes], memeType: [movie-tv, music-sting], mood: [cringe, funny], era: [classic]}
+
+  - id: nani
+    title: Omae wa mou shindeiru — NANI?!
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=nani
+    trendPeriod: classic
+    emoji: "🍥"
+    description: The Fist of the North Star line and its shocked "NANI?!" reply.
+    tags: {category: [memes], memeType: [anime, reaction], mood: [funny], era: [classic], language: [ja]}
+
+  - id: ara-ara
+    title: Ara ara
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=ara+ara
+    trendPeriod: classic
+    emoji: "🌸"
+    description: The teasing anime "ara ara~".
+    tags: {category: [memes], memeType: [anime], mood: [cringe], era: [classic], language: [ja]}
+
+  - id: oof
+    title: Roblox "oof"
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=oof
+    trendPeriod: classic
+    emoji: "🧱"
+    description: The classic Roblox death sound for small fails.
+    tags: {category: [memes], memeType: [gaming, fail-sad], mood: [funny], era: [classic]}
+
+  - id: mario-coin
+    title: Mario coin
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=mario+coin
+    trendPeriod: classic
+    emoji: "🪙"
+    description: The Super Mario coin "bling" for small wins.
+    tags: {category: [memes], memeType: [gaming, wholesome], mood: [wholesome], era: [classic]}
+
+  - id: gta-wasted
+    title: GTA "Wasted"
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=wasted
+    trendPeriod: classic
+    emoji: "💀"
+    description: The GTA death screen sting.
+    tags: {category: [memes], memeType: [gaming, fail-sad], mood: [sad, funny], era: [classic]}
+
+  - id: skibidi
+    title: Skibidi
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=skibidi
+    trendPeriod: classic
+    emoji: "🚽"
+    description: Gen-Alpha brainrot anthem from the Skibidi Toilet series.
+    tags: {category: [memes], memeType: [tts-brainrot, music-sting], mood: [cringe, funny], era: [2020s]}
+
+  - id: tiktok-tts
+    title: TikTok TTS voice
+    sourceId: youtube
+    url: https://www.youtube.com/results?search_query=tiktok+tts+voice+meme
+    trendPeriod: classic
+    emoji: "🤖"
+    description: The text-to-speech narrator voice behind countless brainrot clips.
+    tags: {category: [memes], memeType: [tts-brainrot], mood: [funny], era: [2020s], language: [en]}
+
+  - id: why-are-you-running
+    title: Why are you running?
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=why+are+you+running
+    trendPeriod: classic
+    emoji: "🏃"
+    description: The Vine classic for anyone fleeing a fight.
+    tags: {category: [memes], memeType: [vine-classic, confusion-absurd], mood: [funny], era: [vine-era], language: [en]}
+
+  - id: road-work-ahead
+    title: Road work ahead? Uh, yeah, I sure hope it does
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=road+work+ahead
+    trendPeriod: classic
+    emoji: "🚧"
+    description: The Vine pun everybody can quote.
+    tags: {category: [memes], memeType: [vine-classic], mood: [funny], era: [vine-era], language: [en]}
+
+  - id: what-are-those
+    title: What are thoooose
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=what+are+those
+    trendPeriod: classic
+    emoji: "👟"
+    description: The Vine roast of questionable footwear.
+    tags: {category: [memes], memeType: [vine-classic, taunt-roast], mood: [funny, toxic-lite], era: [vine-era], language: [en]}
+
+  - id: el-risitas
+    title: El Risitas laugh
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=risitas
+    trendPeriod: classic
+    emoji: "🤣"
+    description: The uncontrollable Spanish TV laugh, reused across Spanish- and Arabic-speaking meme culture.
+    tags: {category: [memes], memeType: [regional-other, reaction], mood: [funny], era: [classic], language: [es]}
+
+  - id: habibi-come-to-dubai
+    title: Habibi, come to Dubai
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=habibi
+    trendPeriod: classic
+    emoji: "🏙️"
+    description: The Arabic-English "Habibi, come to Dubai" catchphrase.
+    tags: {category: [memes], memeType: [regional-other], mood: [funny], era: [2020s], language: [ar]}
+
+  - id: coffin-dance
+    title: Coffin dance (Astronomia)
+    sourceId: myinstants
+    url: https://www.myinstants.com/en/search/?name=coffin+dance
+    trendPeriod: classic
+    emoji: "⚰️"
+    description: The Ghanaian pallbearers' meme song, for fails that are truly over.
+    tags: {category: [memes], memeType: [music-sting, fail-sad], mood: [funny], era: [2020s]}
+
+  - id: sad-trombone
+    title: Sad trombone (CC-licensed recreations)
+    sourceId: freesound
+    url: https://freesound.org/search/?q=sad+trombone
+    trendPeriod: classic
+    emoji: "🎺"
+    description: "Wah-wah-wah-waaah. Creative Commons recreations: import them with the Freesound search (license and credit saved)."
+    tags: {category: [sfx], memeType: [fail-sad], mood: [sad, funny], era: [classic]}
+
+  - id: vine-boom-origin
+    title: Vine boom — meme origin
+    sourceId: knowyourmeme
+    url: https://knowyourmeme.com/search?q=vine+boom
+    trendPeriod: classic
+    emoji: "📚"
+    description: Background and history of the vine boom meme (reference only — import the sound from Myinstants).
+    tags: {category: [memes], memeType: [reaction, vine-classic], era: [vine-era]}
+
+  # ------------------------------------------------------------ Valorant (personal-use imports)
+  - id: jett-watch-this
+    title: Jett — "Watch this!"
+    sourceId: youtube-valorant-voice-lines
+    url: https://www.youtube.com/results?search_query=jett+watch+this+valorant+voice+line
+    trendPeriod: classic
+    emoji: "🌪️"
+    description: Jett's Blade Storm ultimate line. Import a short clip and trim to the line.
+    tags: {category: [valorant], agent: [jett], role: [duelist], lineType: [ultimate], mood: [hype], era: [classic], language: [en]}
+
+  - id: raze-jokes-over
+    title: Raze — "Joke's over, you're dead!"
+    sourceId: youtube-valorant-voice-lines
+    url: https://www.youtube.com/results?search_query=raze+jokes+over+youre+dead+valorant
+    trendPeriod: classic
+    emoji: "🚀"
+    description: Raze's Showstopper ultimate line.
+    tags: {category: [valorant], agent: [raze], role: [duelist], lineType: [ultimate], mood: [hype, toxic-lite], era: [classic], language: [en]}
+
+  - id: sova-i-am-the-hunter
+    title: Sova — "I am the hunter!"
+    sourceId: youtube-valorant-voice-lines
+    url: https://www.youtube.com/results?search_query=sova+i+am+the+hunter+valorant
+    trendPeriod: classic
+    emoji: "🏹"
+    description: Sova's Hunter's Fury ultimate line.
+    tags: {category: [valorant], agent: [sova], role: [initiator], lineType: [ultimate], mood: [hype], era: [classic], language: [en]}
+
+  - id: brimstone-open-up-the-sky
+    title: Brimstone — "Open up the sky!"
+    sourceId: youtube-valorant-voice-lines
+    url: https://www.youtube.com/results?search_query=brimstone+open+up+the+sky+valorant
+    trendPeriod: classic
+    emoji: "☄️"
+    description: Brimstone's Orbital Strike ultimate line.
+    tags: {category: [valorant], agent: [brimstone], role: [controller], lineType: [ultimate], mood: [hype], era: [classic], language: [en]}
+
+  - id: valorant-ace-announcer
+    title: "Ace! (announcer)"
+    sourceId: youtube-valorant-voice-lines
+    url: https://www.youtube.com/results?search_query=valorant+ace+sound+effect
+    trendPeriod: classic
+    emoji: "🏆"
+    description: The ace callout and banner sound for a five-kill round.
+    tags: {category: [valorant], agent: [announcer], lineType: [ace-clutch, announcer-system], mood: [hype], era: [classic], language: [en]}
+
+  - id: valorant-spike-planted
+    title: Spike planted (announcer)
+    sourceId: youtube-valorant-voice-lines
+    url: https://www.youtube.com/results?search_query=valorant+spike+planted+sound
+    trendPeriod: classic
+    emoji: "💣"
+    description: The "spike planted" callout and spike beeps.
+    tags: {category: [valorant], agent: [announcer], lineType: [spike, announcer-system], mood: [hype], era: [classic], language: [en]}
+
+  - id: valorant-match-point
+    title: Match point / Last round (announcer)
+    sourceId: youtube-valorant-voice-lines
+    url: https://www.youtube.com/results?search_query=valorant+match+point+announcer
+    trendPeriod: classic
+    emoji: "🏁"
+    description: The announcer's match-point and last-round callouts.
+    tags: {category: [valorant], agent: [announcer], lineType: [announcer-system, match-end], mood: [hype], era: [classic], language: [en]}

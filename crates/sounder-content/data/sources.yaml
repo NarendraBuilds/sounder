@@ -1,0 +1,434 @@
+# Sounder source registry (PRD §7.3). Bundled into the app; a remote feed (same schema, JSON or
+# YAML) can override any entry by id, e.g. `sources: [{id: tiktok, enabled: false}]` switches a
+# source off without an app update.
+#
+# mode:    api | urlImport | reference | unsupported
+# license: the license class clips imported from the source get
+#          (cc0 | ccBy | ccByNc | pixabay | generated | personalUse | unknown; Freesound: per sound)
+# defaultTags: stored facets only (category, memeType, mood, agent, role, lineType, language, era, custom)
+#
+# URLs were checked on verifiedAt. Pixabay, Fandom and The Sounds Resource answer automated
+# checks with HTTP 403; their entries use the publicly documented URLs. Sources without a web
+# page (url, local, starter-pack, pack) have an empty `url`.
+updatedAt: "2026-12-28"
+sources:
+  # ---------------------------------------------------------------- 7.1 trending meme audio
+  - id: myinstants
+    name: Myinstants
+    url: https://www.myinstants.com
+    description: >-
+      The biggest meme soundboard: classic buttons (vine boom, bruh, airhorn, emotional damage)
+      and per-country trending lists.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://www.myinstants.com/en/terms_of_use.html
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      No bulk scraping: users import single buttons (…/instant/<name>/) and Sounder reads that
+      page's /media/sounds/*.mp3 link. Uploads are user-submitted and their copyright is unclear.
+      The official Myinstants API requires "Powered by Myinstants" branding and forbids mixing its
+      results with other sources, so Sounder doesn't use it.
+    defaultTags:
+      category: [memes]
+
+  - id: 101soundboards
+    name: 101 Soundboards
+    url: https://www.101soundboards.com
+    description: Meme, TV, game and celebrity soundboards, well categorised.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://www.101soundboards.com/terms-of-service
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      No download links on board pages; direct audio links are downloaded, other pages go through
+      yt-dlp's generic extractor (best effort). Many boards are TTS-generated.
+    defaultTags:
+      category: [memes]
+
+  - id: voicy
+    name: Voicy
+    url: https://www.voicy.network
+    description: Searchable meme clips and short sound bites.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://www.voicy.network/terms-and-conditions
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: Commercial site. Personal imports of single clips only.
+    defaultTags:
+      category: [memes]
+
+  - id: blerp
+    name: Blerp
+    url: https://blerp.com
+    description: Short meme clips popular on Twitch and Discord soundboards.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://blerp.com/terms-of-service
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: A partner API may exist; contact Blerp before any licensed integration.
+    defaultTags:
+      category: [memes]
+
+  - id: voicemod-tuna
+    name: Voicemod Tuna
+    url: https://tuna.voicemod.net
+    description: Large catalogue of meme sounds made for soundboards.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://www.voicemod.net/en/terms-of-use/
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: Competitor platform. Respect its terms; single personal imports only.
+    defaultTags:
+      category: [memes]
+
+  - id: tiktok-creative-center
+    name: TikTok Creative Center – Trending Songs & Sounds
+    url: https://ads.tiktok.com/business/creativecenter/inspiration/popular/music
+    description: >-
+      The authoritative "what's trending now" signal, per country, over 7, 30 or 120 days. Used to
+      curate the weekly trending feed.
+    mode: reference
+    license: unknown
+    tosUrl: https://www.tiktok.com/legal/page/global/terms-of-service/en
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Trend signal only; nothing is downloaded from it. Now redirects to
+      ads.tiktok.com/creative/creativeCenter/trends. Audio there is mostly copyrighted music.
+    defaultTags:
+      category: [memes]
+
+  - id: tiktok
+    name: TikTok
+    url: https://www.tiktok.com
+    description: Viral original sounds and videos (tiktok.com/music/<name>-<id>, @user/video/<id>).
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://www.tiktok.com/legal/page/global/terms-of-service/en
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: Imported with yt-dlp, one video or sound at a time, for personal use. Unavailable in some regions.
+    defaultTags:
+      category: [memes]
+
+  - id: youtube
+    name: YouTube
+    url: https://www.youtube.com
+    description: >-
+      Meme sound-effect channels and Shorts: huge breadth, including HD versions of the classics
+      (search "meme sound effects 2026", "sound effect no copyright").
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://www.youtube.com/t/terms
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Imported with yt-dlp (single videos/Shorts of up to 60 s). YouTube's Terms of Service restrict
+      downloading; the import dialog shows a warning.
+    defaultTags: {}
+
+  - id: instagram
+    name: Instagram Reels
+    url: https://www.instagram.com
+    description: Trending Reels audio, strong for Indian and regional memes.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://help.instagram.com/581066165581870
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Imported with yt-dlp from single Reel/post links. Audio pages (instagram.com/reels/audio/<id>)
+      and some Reels need a login and can't be imported.
+    defaultTags:
+      category: [memes]
+
+  - id: reddit
+    name: Reddit (r/MemeSounds, r/soundboard, r/youtubehaiku)
+    url: https://www.reddit.com/r/MemeSounds
+    description: Community-surfaced new sounds.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://redditinc.com/policies/user-agreement
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Single posts with video are imported with yt-dlp. No automated crawling: that would fall
+      under the Reddit Data API terms (https://redditinc.com/policies/data-api-terms).
+    defaultTags:
+      category: [memes]
+
+  - id: knowyourmeme
+    name: Know Your Meme
+    url: https://knowyourmeme.com
+    description: Context, origin and date for each meme; used to tag Era and write descriptions.
+    mode: reference
+    license: unknown
+    tosUrl: https://knowyourmeme.com/terms-of-service
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: Reference only. No audio is pulled from it.
+    defaultTags:
+      category: [memes]
+
+  - id: freesound
+    name: Freesound
+    url: https://freesound.org
+    description: >-
+      CC0 / CC BY sound effects (whoosh, ding, crowd cheer, sad-trombone recreations) via the
+      official API. The primary legal source for the bundled starter pack.
+    mode: api
+    license: ccBy
+    tosUrl: https://freesound.org/help/tos_api/
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      API v2 with the user's own token (https://freesound.org/apiv2/apply/). The license is set per
+      sound (CC0, CC BY, CC BY-NC); Sounder stores it with an attribution line. Sounder imports the
+      HQ MP3 preview (originals need OAuth2). Website terms: https://freesound.org/help/tos_web/
+    defaultTags:
+      category: [sfx]
+
+  - id: pixabay
+    name: Pixabay Sound Effects
+    url: https://pixabay.com/sound-effects/
+    description: Royalty-free sound effects and short music stings, including many meme-style recreations.
+    mode: urlImport
+    license: pixabay
+    tosUrl: https://pixabay.com/service/terms/
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Pixabay Content License: use without attribution, but no standalone redistribution. The
+      Pixabay API covers images and videos only (no audio), and pages block automated downloads:
+      import the file downloaded on pixabay.com, or a direct cdn.pixabay.com audio link.
+    defaultTags:
+      category: [sfx]
+
+  - id: zapsplat
+    name: Zapsplat
+    url: https://www.zapsplat.com
+    description: Professional sound-effects library.
+    mode: reference
+    license: unknown
+    tosUrl: https://www.zapsplat.com/license-type/standard-license/
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: Manual curation only; downloads need an account and the free tier requires attribution.
+    defaultTags:
+      category: [sfx]
+
+  - id: bbc-sound-effects
+    name: BBC Sound Effects
+    url: https://sound-effects.bbcrewind.co.uk
+    description: 30,000+ archival sound effects.
+    mode: reference
+    license: personalUse
+    tosUrl: https://sound-effects.bbcrewind.co.uk/licensing
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: RemArc licence (personal, educational and research use). Never bundled; users download files on the site.
+    defaultTags:
+      category: [sfx]
+
+  - id: youtube-audio-library
+    name: YouTube Audio Library
+    url: https://studio.youtube.com
+    description: Free music and sound effects from YouTube Studio.
+    mode: reference
+    license: unknown
+    tosUrl: https://support.google.com/youtube/answer/3376882
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: Manual curation; license terms apply per track. Download in YouTube Studio, then import the file.
+    defaultTags:
+      category: [music-stings]
+
+  # ---------------------------------------------------------------- 7.2 Valorant
+  - id: valorant-wiki
+    name: Valorant Wiki (Fandom) – Voice lines
+    url: https://valorant.fandom.com/wiki/Category:Voice_lines
+    description: >-
+      The most complete per-agent voice-line archive (…/wiki/<Agent>/Quotes): ability callouts,
+      ultimates, kills, spike, match start/end and agent interactions, with transcripts.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://www.fandom.com/terms-of-use
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Audio is © Riot Games. Users import single files by their static.wikia.nocookie.net link;
+      transcripts are used to auto-tag the line type. Wiki pages answer bots with HTTP 403.
+    defaultTags:
+      category: [valorant]
+
+  - id: valorant-api
+    name: valorant-api.com (unofficial)
+    url: https://valorant-api.com
+    description: >-
+      Community JSON API for agents, roles, abilities and icons
+      (GET /v1/agents?isPlayableCharacter=true). Used for agent metadata and deck-tile icons.
+    mode: api
+    license: unknown
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Not affiliated with Riot. Opt-in in Settings; cached for 24 hours with a bundled fallback.
+      The documented per-agent `voiceLine` field is currently null for every agent, so no
+      voice-line audio comes from this API.
+    defaultTags:
+      category: [valorant]
+
+  - id: riot-developer-portal
+    name: Riot Developer Portal
+    url: https://developer.riotgames.com
+    description: Official Riot API (match data, content endpoints such as val/content/v1/contents).
+    mode: api
+    license: unknown
+    tosUrl: https://developer.riotgames.com/policies/general
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: Doesn't serve voice audio. Not used by Sounder yet (needs a registered product key).
+    defaultTags:
+      category: [valorant]
+
+  - id: riot-legal
+    name: Riot "Legal Jibber Jabber" (fan-content policy)
+    url: https://www.riotgames.com/en/legal
+    description: Rules for using Riot IP in free, non-commercial fan projects.
+    mode: reference
+    license: unknown
+    tosUrl: https://www.riotgames.com/en/terms-of-service
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Must read. It governs whether and how Valorant audio can be used; monetised apps can't use
+      Riot assets without written permission, so Sounder bundles no Riot audio.
+    defaultTags:
+      category: [valorant]
+
+  - id: sounds-resource
+    name: The Sounds Resource / game audio archives
+    url: https://www.sounds-resource.com
+    description: Ripped game SFX archives — spike plant/defuse, ace, round win/loss, ability sounds.
+    mode: urlImport
+    license: personalUse
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Ripped assets are © Riot; personal use only. Downloads are ZIP archives: extract them and
+      import the files from disk (direct audio links are downloaded). The site answers bots with HTTP 403.
+    defaultTags:
+      category: [valorant]
+
+  - id: youtube-valorant-voice-lines
+    name: YouTube – "All <Agent> voice lines" compilations
+    url: https://www.youtube.com/results?search_query=valorant+all+voice+lines
+    description: >-
+      Every line per agent, including localised voice-over (JP, KR, BR …). Import the video and cut
+      single lines with the waveform trimmer.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://www.youtube.com/t/terms
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Compilations are usually longer than Sounder's 60-second import limit; prefer Shorts or
+      single-line uploads. YouTube links are imported under the `youtube` source.
+    defaultTags:
+      category: [valorant]
+
+  - id: valorant-youtube
+    name: VALORANT official YouTube
+    url: https://www.youtube.com/@VALORANT
+    description: Agent trailers, trailer lines and cinematic music stings.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://www.youtube.com/t/terms
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: © Riot Games. Personal use only. YouTube links are imported under the `youtube` source.
+    defaultTags:
+      category: [valorant]
+
+  - id: valorant-game-files
+    name: Local VALORANT game files
+    url: https://www.riotgames.com/en/terms-of-service
+    description: >-
+      Every in-game line lives in Wwise .wem files inside Unreal .pak archives
+      (C:\Riot Games\VALORANT\live\ShooterGame\Content\Paks).
+    mode: unsupported
+    license: unknown
+    tosUrl: https://www.riotgames.com/en/terms-of-service
+    verifiedAt: "2026-12-28"
+    enabled: false
+    notes: >-
+      Not supported. Extracting game files may violate the Riot Terms of Service and is risky with
+      Vanguard; Sounder never reads game directories.
+    defaultTags:
+      category: [valorant]
+
+  # ---------------------------------------------------------------- other import routes
+  - id: x
+    name: X (Twitter)
+    url: https://x.com
+    description: Video posts with meme audio.
+    mode: urlImport
+    license: personalUse
+    tosUrl: https://x.com/en/tos
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: Single status links are imported with yt-dlp for personal use; some posts need a login.
+    defaultTags: {}
+
+  - id: url
+    name: Other web link
+    url: ""
+    description: Any other link — a direct audio file, or a page yt-dlp's generic extractor understands.
+    mode: urlImport
+    license: personalUse
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Unknown sites are probed first (HTTP HEAD): audio is downloaded directly (max 50 MB),
+      anything else goes through yt-dlp (max 60 s).
+    defaultTags: {}
+
+  - id: local
+    name: Local file
+    url: ""
+    description: Audio files imported from this PC (drag & drop or file picker).
+    mode: urlImport
+    license: personalUse
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: Not a network source; listed so every clip's provenance has a registry entry.
+    defaultTags: {}
+
+  - id: starter-pack
+    name: Sounder Starter Pack
+    url: ""
+    description: The bundled starter clips, generated by Sounder or taken from CC0 Freesound sounds.
+    mode: api
+    license: generated
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: Ships with the app (CC0). Freesound-based clips keep their own license and attribution.
+    defaultTags: {}
+
+  - id: pack
+    name: Imported pack
+    url: ""
+    description: Clips imported from a .sounderpack file shared by another user.
+    mode: urlImport
+    license: unknown
+    verifiedAt: "2026-12-28"
+    enabled: true
+    notes: >-
+      Community packs (v1.2). Each clip keeps the license and attribution recorded in the pack; only
+      CC-licensed or original audio may be uploaded to Sounder hosting.
+    defaultTags: {}

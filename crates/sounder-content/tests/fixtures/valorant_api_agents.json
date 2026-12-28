@@ -1,0 +1,99 @@
+{
+  "status": 200,
+  "data": [
+    {
+      "uuid": "601dbbe7-43ce-be57-2a40-4abd24953621",
+      "displayName": "KAY/O",
+      "description": "KAY/O is a machine of war built for a single purpose: neutra",
+      "displayIcon": "https://media.valorant-api.com/agents/601dbbe7-43ce-be57-2a40-4abd24953621/displayicon.png",
+      "isPlayableCharacter": true,
+      "role": {
+        "uuid": "1b47567f-8f7b-444b-aae3-b0c634622d10",
+        "displayName": "Initiator"
+      },
+      "abilities": [
+        {
+          "slot": "Grenade",
+          "displayName": "FRAG/ment"
+        },
+        {
+          "slot": "Ability1",
+          "displayName": "FLASH/drive"
+        },
+        {
+          "slot": "Ability2",
+          "displayName": "ZERO/point"
+        },
+        {
+          "slot": "Ultimate",
+          "displayName": "NULL/cmd"
+        }
+      ],
+      "voiceLine": null
+    },
+    {
+      "uuid": "320b2a48-4d9b-a075-30f1-1f93a9b638fa",
+      "displayName": "Sova",
+      "description": "Born from the eternal winter of Russia's tundra, Sova tracks",
+      "displayIcon": "https://media.valorant-api.com/agents/320b2a48-4d9b-a075-30f1-1f93a9b638fa/displayicon.png",
+      "isPlayableCharacter": true,
+      "role": {
+        "uuid": "1b47567f-8f7b-444b-aae3-b0c634622d10",
+        "displayName": "Initiator"
+      },
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "displayName": "Shock Bolt"
+        },
+        {
+          "slot": "Ability2",
+          "displayName": "Recon Bolt"
+        },
+        {
+          "slot": "Grenade",
+          "displayName": "Owl Drone"
+        },
+        {
+          "slot": "Ultimate",
+          "displayName": "Hunter's Fury"
+        }
+      ],
+      "voiceLine": null
+    },
+    {
+      "uuid": "add6443a-41bd-e414-f6ad-e58d267f4e95",
+      "displayName": "Jett",
+      "description": "Representing her home country of South Korea, Jett's agile a",
+      "displayIcon": "https://media.valorant-api.com/agents/add6443a-41bd-e414-f6ad-e58d267f4e95/displayicon.png",
+      "isPlayableCharacter": true,
+      "role": {
+        "uuid": "dbe8757e-9e92-4ed4-b39f-9dfc589691d4",
+        "displayName": "Duelist"
+      },
+      "abilities": [
+        {
+          "slot": "Ability1",
+          "displayName": "Updraft"
+        },
+        {
+          "slot": "Ability2",
+          "displayName": "Tailwind"
+        },
+        {
+          "slot": "Grenade",
+          "displayName": "Cloudburst"
+        },
+        {
+          "slot": "Ultimate",
+          "displayName": "Blade Storm"
+        },
+        {
+          "slot": "Passive",
+          "displayName": "Drift"
+        }
+      ],
+      "voiceLine": null
+    }
+  ]
+}

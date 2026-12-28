@@ -1,0 +1,792 @@
+[
+  {
+    "id": "astra",
+    "name": "Astra",
+    "role": "controller",
+    "uuid": "41fb69c1-4189-7b37-f117-bcaf1e96f1bf",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Nova Pulse"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Nebula"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Gravity Well"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Cosmic Divide"
+      },
+      {
+        "slot": "Passive",
+        "name": "Astral Form"
+      }
+    ]
+  },
+  {
+    "id": "breach",
+    "name": "Breach",
+    "role": "initiator",
+    "uuid": "5f8d3a7f-467b-97f3-062c-13acf203c006",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Flashpoint"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Fault Line"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Aftershock"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Rolling Thunder"
+      }
+    ]
+  },
+  {
+    "id": "brimstone",
+    "name": "Brimstone",
+    "role": "controller",
+    "uuid": "9f0d8ba9-4140-b941-57d3-a7ad57c6b417",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Incendiary"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Sky Smoke"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Stim Beacon"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Orbital Strike"
+      }
+    ]
+  },
+  {
+    "id": "chamber",
+    "name": "Chamber",
+    "role": "sentinel",
+    "uuid": "22697a3d-45bf-8dd7-4fec-84a9e28c69d7",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Headhunter"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Rendezvous"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Trademark"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Tour De Force"
+      }
+    ]
+  },
+  {
+    "id": "clove",
+    "name": "Clove",
+    "role": "controller",
+    "uuid": "1dbf2edd-4729-0984-3115-daa5eed44993",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Meddle"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Ruse"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Pick-me-up"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Not Dead Yet"
+      }
+    ]
+  },
+  {
+    "id": "cypher",
+    "name": "Cypher",
+    "role": "sentinel",
+    "uuid": "117ed9e3-49f3-6512-3ccf-0cada7e3823b",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Cyber Cage"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Spycam"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Trapwire"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Neural Theft"
+      }
+    ]
+  },
+  {
+    "id": "deadlock",
+    "name": "Deadlock",
+    "role": "sentinel",
+    "uuid": "cc8b64c8-4b25-4ff9-6e7f-37b4da43d235",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Sonic Sensor"
+      },
+      {
+        "slot": "Ability2",
+        "name": "GravNet"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Barrier Mesh"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Annihilation"
+      }
+    ]
+  },
+  {
+    "id": "fade",
+    "name": "Fade",
+    "role": "initiator",
+    "uuid": "dade69b4-4f5a-8528-247b-219e5a1facd6",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Seize"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Haunt"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Prowler"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Nightfall"
+      },
+      {
+        "slot": "Passive",
+        "name": "Terror Trails"
+      }
+    ]
+  },
+  {
+    "id": "gekko",
+    "name": "Gekko",
+    "role": "initiator",
+    "uuid": "e370fa57-4757-3604-3648-499e1f642d3f",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Wingman"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Dizzy"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Mosh Pit"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Thrash"
+      },
+      {
+        "slot": "Passive",
+        "name": "Globule"
+      }
+    ]
+  },
+  {
+    "id": "harbor",
+    "name": "Harbor",
+    "role": "controller",
+    "uuid": "95b78ed7-4637-86d9-7e41-71ba8c293152",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "High Tide"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Cove"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Storm Surge"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Reckoning"
+      }
+    ]
+  },
+  {
+    "id": "hush",
+    "name": "Hush",
+    "role": "duelist",
+    "uuid": "ddd5a15c-4fbe-42fa-3789-11a55ca5ee04",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Flashbulb"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Displacement"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Flow"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Suspension"
+      },
+      {
+        "slot": "Passive",
+        "name": "Telekinesis"
+      }
+    ]
+  },
+  {
+    "id": "iso",
+    "name": "Iso",
+    "role": "duelist",
+    "uuid": "0e38b510-41a8-5780-5e8f-568b2a4f2d6c",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Undercut"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Double Tap"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Contingency"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Kill Contract"
+      },
+      {
+        "slot": "Passive",
+        "name": "Focus"
+      }
+    ]
+  },
+  {
+    "id": "jett",
+    "name": "Jett",
+    "role": "duelist",
+    "uuid": "add6443a-41bd-e414-f6ad-e58d267f4e95",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Updraft"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Tailwind"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Cloudburst"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Blade Storm"
+      },
+      {
+        "slot": "Passive",
+        "name": "Drift"
+      }
+    ]
+  },
+  {
+    "id": "kay-o",
+    "name": "KAY/O",
+    "role": "initiator",
+    "uuid": "601dbbe7-43ce-be57-2a40-4abd24953621",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "FLASH/drive"
+      },
+      {
+        "slot": "Ability2",
+        "name": "ZERO/point"
+      },
+      {
+        "slot": "Grenade",
+        "name": "FRAG/ment"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "NULL/cmd"
+      }
+    ]
+  },
+  {
+    "id": "killjoy",
+    "name": "Killjoy",
+    "role": "sentinel",
+    "uuid": "1e58de9c-4950-5125-93e9-a0aee9f98746",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "ALARMBOT"
+      },
+      {
+        "slot": "Ability2",
+        "name": "TURRET"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Nanoswarm"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Lockdown"
+      }
+    ]
+  },
+  {
+    "id": "miks",
+    "name": "Miks",
+    "role": "controller",
+    "uuid": "7c8a4701-4de6-9355-b254-e09bc2a34b72",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Harmonize"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Waveform"
+      },
+      {
+        "slot": "Grenade",
+        "name": "M-pulse"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Bassquake"
+      }
+    ]
+  },
+  {
+    "id": "neon",
+    "name": "Neon",
+    "role": "duelist",
+    "uuid": "bb2a4828-46eb-8cd1-e765-15848195d751",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Relay Bolt"
+      },
+      {
+        "slot": "Ability2",
+        "name": "High Gear"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Fast Lane"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Overdrive"
+      },
+      {
+        "slot": "Passive",
+        "name": "Battery"
+      }
+    ]
+  },
+  {
+    "id": "omen",
+    "name": "Omen",
+    "role": "controller",
+    "uuid": "8e253930-4c05-31dd-1b6c-968525494517",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Paranoia"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Dark Cover"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Shrouded Step"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "From the Shadows"
+      }
+    ]
+  },
+  {
+    "id": "phoenix",
+    "name": "Phoenix",
+    "role": "duelist",
+    "uuid": "eb93336a-449b-9c1b-0a54-a891f7921d69",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Hot Hands"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Curveball"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Blaze"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Run it Back"
+      },
+      {
+        "slot": "Passive",
+        "name": "Inner Fire"
+      }
+    ]
+  },
+  {
+    "id": "raze",
+    "name": "Raze",
+    "role": "duelist",
+    "uuid": "f94c3b30-42be-e959-889c-5aa313dba261",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Blast Pack"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Paint Shells"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Boom Bot"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Showstopper"
+      }
+    ]
+  },
+  {
+    "id": "reyna",
+    "name": "Reyna",
+    "role": "duelist",
+    "uuid": "a3bfb853-43b2-7238-a4f1-ad90e9e46bcc",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Devour"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Dismiss"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Leer"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Empress"
+      },
+      {
+        "slot": "Passive",
+        "name": "Vitality"
+      }
+    ]
+  },
+  {
+    "id": "sage",
+    "name": "Sage",
+    "role": "sentinel",
+    "uuid": "569fdd95-4d10-43ab-ca70-79becc718b46",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Slow Orb"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Healing Orb"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Barrier Orb"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Resurrection"
+      }
+    ]
+  },
+  {
+    "id": "skye",
+    "name": "Skye",
+    "role": "initiator",
+    "uuid": "6f2a04ca-43e0-be17-7f36-b3908627744d",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Trailblazer"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Guiding Light"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Regrowth"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Seekers"
+      }
+    ]
+  },
+  {
+    "id": "sova",
+    "name": "Sova",
+    "role": "initiator",
+    "uuid": "320b2a48-4d9b-a075-30f1-1f93a9b638fa",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Shock Bolt"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Recon Bolt"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Owl Drone"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Hunter's Fury"
+      }
+    ]
+  },
+  {
+    "id": "tejo",
+    "name": "Tejo",
+    "role": "initiator",
+    "uuid": "b444168c-4e35-8076-db47-ef9bf368f384",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Special Delivery"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Guided Salvo"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Stealth Drone"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Armageddon"
+      }
+    ]
+  },
+  {
+    "id": "veto",
+    "name": "Veto",
+    "role": "sentinel",
+    "uuid": "92eeef5d-43b5-1d4a-8d03-b3927a09034b",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Chokehold"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Interceptor"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Crosscut"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Evolution"
+      }
+    ]
+  },
+  {
+    "id": "viper",
+    "name": "Viper",
+    "role": "controller",
+    "uuid": "707eab51-4836-f488-046a-cda6bf494859",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Poison Cloud"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Toxic Screen"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Snake Bite"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Viper's Pit"
+      },
+      {
+        "slot": "Passive",
+        "name": "Toxin"
+      }
+    ]
+  },
+  {
+    "id": "vyse",
+    "name": "Vyse",
+    "role": "sentinel",
+    "uuid": "efba5359-4016-a1e5-7626-b1ae76895940",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Shear"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Arc Rose"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Razorvine"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Steel Garden"
+      }
+    ]
+  },
+  {
+    "id": "waylay",
+    "name": "Waylay",
+    "role": "duelist",
+    "uuid": "df1cb487-4902-002e-5c17-d28e83e78588",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "Lightspeed"
+      },
+      {
+        "slot": "Ability2",
+        "name": "Refract"
+      },
+      {
+        "slot": "Grenade",
+        "name": "Saturate"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "Convergent Paths"
+      }
+    ]
+  },
+  {
+    "id": "yoru",
+    "name": "Yoru",
+    "role": "duelist",
+    "uuid": "7f94d92c-4234-0a36-9646-3a87eb8b5c89",
+    "iconUrl": null,
+    "abilities": [
+      {
+        "slot": "Ability1",
+        "name": "BLINDSIDE"
+      },
+      {
+        "slot": "Ability2",
+        "name": "GATECRASH"
+      },
+      {
+        "slot": "Grenade",
+        "name": "FAKEOUT"
+      },
+      {
+        "slot": "Ultimate",
+        "name": "DIMENSIONAL DRIFT"
+      }
+    ]
+  }
+]
