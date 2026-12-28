@@ -128,8 +128,10 @@ object PairingUri {
         return schemeEnd + 3 + q + 1
     }
 
-    private fun isPlausibleHost(host: String): Boolean =
-        host.length <= 253 && host.none { it.isWhitespace() || it == '/' || it == '?' || it == '#' || it == '@' }
+    /** Cheap sanity check for a host name or IP literal (no whitespace, URL delimiters or userinfo). */
+    fun isPlausibleHost(host: String): Boolean =
+        host.isNotEmpty() && host.length <= 253 &&
+            host.none { it.isWhitespace() || it == '/' || it == '?' || it == '#' || it == '@' || it == '[' || it == ']' }
 
     private fun invalid(e: PairingUriError) = PairingUriResult.Invalid(e)
 

@@ -223,17 +223,9 @@ class DefaultDeckClient(
         startRound()
     }
 
+    /** Skip the backoff delay. Stopped sessions are not restarted (that needs an explicit connect/pair). */
     private fun retry() {
-        val s = session ?: return
-        when (phase) {
-            Phase.Backoff -> startRound()
-            Phase.Stopped -> {
-                if (s is Session.Resume && !s.creds.hasToken) return
-                failedRounds = 0
-                startRound()
-            }
-            else -> Unit
-        }
+        if (session != null && phase == Phase.Backoff) startRound()
     }
 
     private fun startRound() {

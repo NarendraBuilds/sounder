@@ -38,7 +38,10 @@ interface DeckClient {
     /** Close the connection and stop reconnecting. */
     fun disconnect()
 
-    /** Skip the current backoff delay (network came back / user tapped retry). */
+    /**
+     * Skip the current backoff delay (network came back / user tapped retry). Does nothing unless waiting to
+     * reconnect; a [ConnectionStatus.Stopped] client needs [connect] or [pair].
+     */
     fun reconnectNow()
 
     /** Send a command if connected and authenticated. Returns false if it was not sent. */
