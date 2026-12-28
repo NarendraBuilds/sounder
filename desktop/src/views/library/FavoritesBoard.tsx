@@ -1,12 +1,17 @@
 /**
- * Favorites in their saved order with drag-and-drop reordering (grip handle) and keyboard moves
+ * Favorites in their saved order with drag reordering (grip handle) and keyboard moves
  * (Alt+←/→). The order is what the deck's Favorites page shows.
+ *
+ * The drag uses pointer events, not HTML5 drag-and-drop: Tauri's native file drop (which the
+ * library's import needs) replaces WebView2's drop target, so in-page HTML5 drags never get a
+ * drop on Windows.
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { Clip } from "../../bindings";
 import { ContextMenu } from "../../components/ContextMenu";
 import { Icon } from "../../components/Icon";
 import { useAnchoredMenu } from "../../hooks/dom";
+import { capturePointer } from "../../hooks/hold";
 import { api } from "../../lib/api";
 import { useApp } from "../../store/app";
 import { useData } from "../../store/data";
@@ -22,6 +27,11 @@ export function moveId(ids: readonly string[], from: number, to: number): string
   const [id] = out.splice(from, 1);
   out.splice(Math.max(0, Math.min(out.length, to)), 0, id!);
   return out;
+}
+
+/** Id of the favorite cell under the viewport point, if any. */
+function favoriteAt(x: number, y: number): string | null {
+  return document.elementFromPoint(x, y)?.closest("[data-fav-id]")?.getAttribute("data-fav-id") ?? null;
 }
 
 /** Favorites in their saved order; reorder by dragging or with the keyboard. */
@@ -58,6 +68,24 @@ export function FavoritesBoard({ clips }: { clips: Clip[] }) {
   const ids = clips.map((c) => c.id);
   const mc = menuClip.current;
 
+  const endDrag = () => {
+    setDragging(null);
+    setOver(null);
+  };
+  const onGripMove = (e: PointerEvent<HTMLElement>) => {
+    if (!dragging) return;
+    const target = favoriteAt(e.clientX, e.clientY);
+    setOver(target && target !== dragging ? target : null);
+  };
+  const onGripUp = (e: PointerEvent<HTMLElement>) => {
+    if (!dragging) return;
+    const target = favoriteAt(e.clientX, e.clientY) ?? over;
+    const from = ids.indexOf(dragging);
+    const to = target ? ids.indexOf(target) : -1;
+    endDrag();
+    if (from >= 0 && to >= 0 && from !== to) void commit(moveId(ids, from, to));
+  };
+
   return (
     <>
       <p className="sr-only" id="fav-help">
@@ -68,20 +96,8 @@ export function FavoritesBoard({ clips }: { clips: Clip[] }) {
         <div
           key={clip.id}
           role="row"
+          data-fav-id={clip.id}
           className={`fav-cell${dragging === clip.id ? " dragging" : ""}${over === clip.id && dragging !== clip.id ? " drop-target" : ""}`}
-          onDragOver={(e) => {
-            if (!dragging) return;
-            e.preventDefault();
-            setOver(clip.id);
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            if (!dragging) return;
-            const from = ids.indexOf(dragging);
-            setDragging(null);
-            setOver(null);
-            if (from >= 0 && from !== i) void commit(moveId(ids, from, i));
-          }}
           onKeyDown={(e) => {
             if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
             e.preventDefault();
@@ -95,19 +111,21 @@ export function FavoritesBoard({ clips }: { clips: Clip[] }) {
         >
           <span
             className="fav-grip"
-            draggable
             role="button"
             tabIndex={-1}
             aria-label={`Drag ${clip.name}`}
-            onDragStart={(e) => {
+            style={{ touchAction: "none" }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              // Not a tile press (that would play the clip), and no text selection while dragging.
+              e.preventDefault();
+              e.stopPropagation();
+              capturePointer(e);
               setDragging(clip.id);
-              e.dataTransfer?.setData("text/plain", clip.id);
-              if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
             }}
-            onDragEnd={() => {
-              setDragging(null);
-              setOver(null);
-            }}
+            onPointerMove={onGripMove}
+            onPointerUp={onGripUp}
+            onPointerCancel={endDrag}
           >
             <Icon name="grip" size={14} />
           </span>

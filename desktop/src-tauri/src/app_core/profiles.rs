@@ -29,11 +29,28 @@ impl AppCore {
         visibility_for(&lib, self.active_profile().as_ref())
     }
 
-    /// Reload profiles from the library.
+    /// Reload profiles from the library. An edit (or delete) of the active profile can change
+    /// what is visible (competitive on/off) or the deck header (name) without a profile switch;
+    /// the UI and decks are refreshed then. Whichever caller reloads first does it, once.
     pub fn reload_profiles(&self) {
-        match self.library.profiles() {
-            Ok(list) => *self.profiles.write() = list,
-            Err(e) => tracing::warn!("could not load profiles: {e}"),
+        let _switching = self.profile_switch.lock();
+        let list = match self.library.profiles() {
+            Ok(list) => list,
+            Err(e) => {
+                tracing::warn!("could not load profiles: {e}");
+                return;
+            }
+        };
+        let before = self.active_profile();
+        *self.profiles.write() = list;
+        let after = self.active_profile();
+        let lib = self.settings.read().library.clone();
+        if visibility_for(&lib, before.as_ref()) != visibility_for(&lib, after.as_ref()) {
+            self.visibility_changed();
+        }
+        let header = |p: &Option<Profile>| p.as_ref().map(|p| (p.id.clone(), p.name.clone()));
+        if header(&before) != header(&after) {
+            self.push_deck_state();
         }
     }
 

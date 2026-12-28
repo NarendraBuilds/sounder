@@ -164,7 +164,8 @@ export function PresetEditor({ preset, onClose }: PresetEditorProps) {
     const ok = await run(api.deletePreset(preset.id), { errorPrefix: "Couldn't delete preset" });
     if (ok === undefined) return;
     toast("info", `Deleted “${preset.name}”`);
-    await loadPresets();
+    // Profiles that used it now keep the current preset instead.
+    await Promise.all([loadPresets(), useData.getState().loadProfiles()]);
     onClose();
   };
 

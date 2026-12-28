@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use sounder_content::{DownloadedAudio, ProgressFn, ToolPaths};
 use sounder_model::{
     Clip, ClipPatch, ExploreFeed, FreesoundHit, FreesoundPage, ImportOptions, ImportProgress, ImportResult, ImportStage,
-    IntegrationSettings, License, ToolStatus, UrlInspection, ValorantAgent,
+    IntegrationSettings, License, ToolStatus, UrlImportMethod, UrlInspection, ValorantAgent,
 };
 
 use super::{AppCore, CoreError, CoreResult};
@@ -15,6 +15,8 @@ use crate::events::{EV_IMPORT_PROGRESS, EV_LIBRARY_CHANGED, LibraryChanged, UiSi
 const WHISPER_RATE: u32 = 16_000;
 /// Longest audio sent to transcription.
 const TRANSCRIBE_MAX_MS: u32 = 60_000;
+/// Shown when a Freesound link is imported without an API key (matches the mock backend).
+pub(super) const FREESOUND_KEY_NEEDED: &str = "Add a Freesound API key in Settings → Integrations to import from Freesound.";
 
 fn non_blank(value: &Option<String>) -> Option<String> {
     value.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
@@ -166,8 +168,9 @@ impl AppCore {
         tools.whisper_cli.is_some() && tools.whisper_model.is_some()
     }
 
-    /// Download a URL (yt-dlp or direct) and import it. Download failures are returned in the
-    /// result, not as an error.
+    /// Download a URL (yt-dlp, direct or a Freesound sound through the API) and import it.
+    /// Download failures (including a missing Freesound key) are returned in the result, not as
+    /// an error.
     pub async fn import_url(&self, url: String, options: ImportOptions) -> CoreResult<ImportResult> {
         let content = self.content()?;
         let url = url.trim().to_string();
@@ -183,9 +186,18 @@ impl AppCore {
         });
         self.emit_progress(&url, ImportStage::Downloading, None, None);
         let tools = self.tools();
-        let result = match content.download_url(&url, &tools, &scratch.0, Some(on_progress)).await {
+        // Freesound pages need the API (the page itself has no downloadable audio).
+        let downloaded = match (sounder_content::freesound_sound_id(&url), self.freesound_key()) {
+            (Some(_), Err(_)) => Err(FREESOUND_KEY_NEEDED.to_string()),
+            (Some(id), Ok(key)) => content.freesound_download(&key, id, &scratch.0).await.map_err(|e| format!("Download failed: {e}")),
+            (None, _) => content
+                .download_url(&url, &tools, &scratch.0, Some(on_progress))
+                .await
+                .map_err(|e| format!("Download failed: {e}")),
+        };
+        let result = match downloaded {
             Ok(download) => self.import_download(&url, download, options).await,
-            Err(e) => failed(&url, format!("Download failed: {e}")),
+            Err(message) => failed(&url, message),
         };
         self.finish_import(&result);
         drop(scratch);
@@ -295,10 +307,14 @@ impl AppCore {
             .map_err(|e| CoreError::Failed(format!("Freesound search failed: {e}")))
     }
 
-    /// What importing `url` would do.
+    /// What importing `url` would do. Freesound links are blocked until an API key is set.
     pub async fn inspect_url(&self, url: &str) -> CoreResult<UrlInspection> {
         let tools = self.tools();
-        Ok(self.content()?.inspect_url(url.trim(), &tools).await)
+        let mut inspection = self.content()?.inspect_url(url.trim(), &tools).await;
+        if inspection.method == UrlImportMethod::Freesound && inspection.blocked_reason.is_none() && self.freesound_key().is_err() {
+            inspection.blocked_reason = Some(FREESOUND_KEY_NEEDED.into());
+        }
+        Ok(inspection)
     }
 
     /// Which external tools were found.

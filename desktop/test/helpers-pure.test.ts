@@ -92,6 +92,7 @@ describe("explore helpers", () => {
     expect(q.facets).toEqual({ license: ["ccBy", "ccByNc"] });
     expect(q.visibility).toEqual({ showExplicit: true, showEarRape: true, hideMisleading: false });
     expect(q.sort).toBe("name");
+    expect(q.limit).toBeNull();
   });
 
   test("creditLine prefers the stored attribution, else name + license + source", () => {

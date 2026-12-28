@@ -11,9 +11,12 @@ import { run } from "../../store/run";
 /** Licenses that require attribution. */
 export const ATTRIBUTION_LICENSES = ["ccBy", "ccByNc"] as const;
 
-/** Query for every clip that needs a credit, hidden content included. */
+/**
+ * Query for every clip that needs a credit, hidden content included. Unpaged (`limit: null`):
+ * the core clamps explicit limits to 500, and every attributed clip must be listed.
+ */
 export function creditsQuery(): ClipQuery {
-  return { ...emptyQuery(), facets: { license: [...ATTRIBUTION_LICENSES] }, sort: "name", limit: 1000, visibility: { showExplicit: true, showEarRape: true, hideMisleading: false } };
+  return { ...emptyQuery(), facets: { license: [...ATTRIBUTION_LICENSES] }, sort: "name", limit: null, visibility: { showExplicit: true, showEarRape: true, hideMisleading: false } };
 }
 
 /** Text of one credit line. */

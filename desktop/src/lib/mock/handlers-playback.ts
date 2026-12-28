@@ -100,6 +100,7 @@ function startVoice(s: MockState, clip: Clip, preview: boolean, voiceId = s.next
     s.starts.push(now);
     s.starts = s.starts.filter((t) => now - t < 60_000);
     s.replaceClip({ ...clip, playCount: clip.playCount + 1, lastPlayedAt: now });
+    s.notePlay();
   }
   emitVoice(s, v, "playing", 0);
   ensureTicker(s);

@@ -12,6 +12,8 @@ mod deck;
 mod hotkey_glue;
 mod imports;
 mod library_sync;
+#[cfg(test)]
+mod library_tests;
 mod playback;
 mod profiles;
 mod settings;
@@ -48,6 +50,8 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 const STATE_COALESCE: Duration = Duration::from_millis(30);
 /// Coalescing window for deck `state` broadcasts.
 const DECK_STATE_COALESCE: Duration = Duration::from_millis(40);
+/// Coalescing window for "clips were played" notifications (recents, play counts, deck Recent page).
+const PLAYS_COALESCE: Duration = Duration::from_millis(500);
 
 /// Errors returned by core operations (shown to the user as-is).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -106,6 +110,23 @@ struct Signals {
     save: Notify,
     state: Notify,
     deck_state: Notify,
+    plays: Notify,
+}
+
+/// Work for the library-change forwarder. Plays bump no library version, but they change
+/// recents, play counts and the deck's Recent page; they are queued here so their deck update
+/// is ordered with real changes.
+enum LibEvent {
+    Change(LibraryChange),
+    Plays,
+}
+
+/// Plays recorded since the last plays notification.
+#[derive(Debug, Default)]
+struct PendingPlays {
+    pending: bool,
+    /// Clips played for the first time (their derived `never-played` facet changed).
+    first: Vec<ClipId>,
 }
 
 /// A hold-to-play clip: whether its trigger is still held and the voices it started.
@@ -153,6 +174,8 @@ impl Holds {
 struct MacroRun {
     seq: u64,
     task: Option<tokio::task::JoinHandle<()>>,
+    /// Clips the run picked at random (released with the hotkey, like its `PlayClip` clips).
+    started: crate::hotkeys::macros::StartedClips,
 }
 
 /// The app core. Shared as `Arc<AppCore>` (Tauri managed state).
@@ -189,7 +212,9 @@ pub struct AppCore {
     shutting_down: AtomicBool,
     background_started: AtomicBool,
     deck: deck::DeckRuntime,
-    lib_rx: Mutex<Option<mpsc::UnboundedReceiver<LibraryChange>>>,
+    lib_tx: mpsc::UnboundedSender<LibEvent>,
+    lib_rx: Mutex<Option<mpsc::UnboundedReceiver<LibEvent>>>,
+    plays: Mutex<PendingPlays>,
 }
 
 impl AppCore {
@@ -207,8 +232,9 @@ impl AppCore {
             None,
         );
         let (lib_tx, lib_rx) = mpsc::unbounded_channel();
+        let change_tx = lib_tx.clone();
         parts.library.on_change(Box::new(move |change: &LibraryChange| {
-            let _ = lib_tx.send(change.clone());
+            let _ = change_tx.send(LibEvent::Change(change.clone()));
         }));
         let own_exe = std::env::current_exe()
             .ok()
@@ -247,7 +273,9 @@ impl AppCore {
             shutting_down: AtomicBool::new(false),
             background_started: AtomicBool::new(false),
             deck,
+            lib_tx,
             lib_rx: Mutex::new(Some(lib_rx)),
+            plays: Mutex::new(PendingPlays::default()),
         })
     }
 
@@ -308,7 +336,7 @@ impl AppCore {
             .map_err(|e| CoreError::Failed(format!("background task failed: {e}")))
     }
 
-    /// Start the coalescing tasks (state, deck state, settings saver), the library change
+    /// Start the coalescing tasks (state, deck state, settings saver, plays), the library change
     /// forwarder and the hotkey runtime. Idempotent.
     pub fn start_background(&self) {
         if self.background_started.swap(true, Ordering::SeqCst) {
@@ -363,12 +391,31 @@ impl AppCore {
             }
         });
 
+        // Plays go through the forwarder (not handled here) so their deck delta can't interleave
+        // with a library change's.
+        let weak = self.me.clone();
+        let signals = self.signals.clone();
+        self.rt.spawn(async move {
+            loop {
+                signals.plays.notified().await;
+                tokio::time::sleep(PLAYS_COALESCE).await;
+                let Some(core) = weak.upgrade() else { break };
+                if core.lib_tx.send(LibEvent::Plays).is_err() {
+                    break;
+                }
+            }
+        });
+
         if let Some(mut rx) = self.lib_rx.lock().take() {
             let weak = self.me.clone();
             self.rt.spawn(async move {
-                while let Some(change) = rx.recv().await {
+                while let Some(event) = rx.recv().await {
                     let Some(core) = weak.upgrade() else { break };
-                    let _ = tokio::task::spawn_blocking(move || core.handle_library_change(&change)).await;
+                    let _ = tokio::task::spawn_blocking(move || match event {
+                        LibEvent::Change(change) => core.handle_library_change(&change),
+                        LibEvent::Plays => core.handle_plays(),
+                    })
+                    .await;
                 }
             });
         }

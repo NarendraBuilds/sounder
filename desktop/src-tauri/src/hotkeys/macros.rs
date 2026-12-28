@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use sounder_model::MacroStep;
 use tokio::sync::watch;
 
@@ -19,8 +20,9 @@ pub trait MacroTarget: Send + Sync + 'static {
     fn play_clip(&self, clip_id: &str, guarded: bool);
     /// Stop one clip.
     fn stop_clip(&self, clip_id: &str);
-    /// Play a random visible clip from a collection.
-    fn play_random(&self, collection_id: &str, guarded: bool);
+    /// Play a random visible clip from a collection. Returns the clip it picked (whether or not
+    /// it started), so releasing the hotkey can stop it; `None` when nothing could be picked.
+    fn play_random(&self, collection_id: &str, guarded: bool) -> Option<String>;
     /// Stop every clip (does not cancel macros).
     fn stop_all_clips(&self);
     /// Switch the active voice preset.
@@ -121,8 +123,17 @@ pub fn needs_admission(steps: &[MacroStep]) -> bool {
     steps.len() > 1 && steps.iter().any(is_play)
 }
 
+/// Clips a macro run picked at random (its `PlayRandom` steps), in order. Shared between the
+/// run and the hotkey release, which stops them like the `PlayClip` clips.
+pub type StartedClips = Arc<Mutex<Vec<String>>>;
+
+/// Whether the macro plays clips (its release must stop hold-to-play clips).
+pub fn has_play_steps(steps: &[MacroStep]) -> bool {
+    steps.iter().any(is_play)
+}
+
 /// Clip ids of the macro's `PlayClip` steps (released when the hotkey is released, which
-/// stops hold-to-play clips).
+/// stops hold-to-play clips). `PlayRandom` picks are recorded per run in [`StartedClips`].
 pub fn played_clip_ids(steps: &[MacroStep]) -> Vec<String> {
     steps
         .iter()
@@ -133,11 +144,12 @@ pub fn played_clip_ids(steps: &[MacroStep]) -> Vec<String> {
         .collect()
 }
 
-fn exec_step<T: MacroTarget + ?Sized>(target: &T, step: &MacroStep, guarded: bool) {
+/// Run one step; returns the clip a `PlayRandom` step picked.
+fn exec_step<T: MacroTarget + ?Sized>(target: &T, step: &MacroStep, guarded: bool) -> Option<String> {
     match step {
         MacroStep::PlayClip { clip_id } => target.play_clip(clip_id, guarded),
         MacroStep::StopClip { clip_id } => target.stop_clip(clip_id),
-        MacroStep::PlayRandom { collection_id } => target.play_random(collection_id, guarded),
+        MacroStep::PlayRandom { collection_id } => return target.play_random(collection_id, guarded),
         MacroStep::StopAll => target.stop_all_clips(),
         MacroStep::SetPreset { preset_id } => target.set_preset(preset_id),
         MacroStep::ToggleFx => target.toggle_fx(),
@@ -148,13 +160,16 @@ fn exec_step<T: MacroTarget + ?Sized>(target: &T, step: &MacroStep, guarded: boo
         MacroStep::SwitchDeckPage { page_id } => target.switch_deck_page(page_id),
         MacroStep::Wait { .. } => {}
     }
+    None
 }
 
-/// Run `steps` in order against `target` until done or cancelled.
+/// Run `steps` in order against `target` until done or cancelled. Clips picked by `PlayRandom`
+/// steps are appended to `started` as they are played.
 pub async fn run_macro<T: MacroTarget + ?Sized>(
     target: Arc<T>,
     steps: Arc<Vec<MacroStep>>,
     mut cancel: CancelToken,
+    started: StartedClips,
 ) -> MacroOutcome {
     if cancel.is_cancelled() {
         return MacroOutcome::Cancelled;
@@ -180,7 +195,13 @@ pub async fn run_macro<T: MacroTarget + ?Sized>(
         }
         let t = target.clone();
         let s = steps.clone();
-        let joined = tokio::task::spawn_blocking(move || exec_step(&*t, &s[index], single)).await;
+        let picks = started.clone();
+        let joined = tokio::task::spawn_blocking(move || {
+            if let Some(clip_id) = exec_step(&*t, &s[index], single) {
+                picks.lock().push(clip_id);
+            }
+        })
+        .await;
         if let Err(e) = joined {
             tracing::warn!("macro step {index} failed: {e}");
         }
@@ -191,7 +212,6 @@ pub async fn run_macro<T: MacroTarget + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use parking_lot::Mutex;
     use tokio::time::Instant;
 
     #[derive(Default)]
@@ -218,8 +238,9 @@ mod tests {
         fn stop_clip(&self, clip_id: &str) {
             self.push(format!("stop {clip_id}"));
         }
-        fn play_random(&self, collection_id: &str, guarded: bool) {
+        fn play_random(&self, collection_id: &str, guarded: bool) -> Option<String> {
             self.push(format!("random {collection_id} {guarded}"));
+            (collection_id != "col_empty").then(|| format!("{collection_id}_pick"))
         }
         fn stop_all_clips(&self) {
             self.push("stopall".into());
@@ -277,7 +298,7 @@ mod tests {
     async fn runs_all_steps_in_order_with_waits() {
         let rec = Arc::new(Rec::default());
         let cancel = MacroCancel::new();
-        let out = run_macro(rec.clone(), Arc::new(all_steps()), cancel.token()).await;
+        let out = run_macro(rec.clone(), Arc::new(all_steps()), cancel.token(), StartedClips::default()).await;
         assert_eq!(out, MacroOutcome::Completed);
         assert_eq!(
             rec.names(),
@@ -306,7 +327,7 @@ mod tests {
         let rec = Arc::new(Rec { refuse: Some(900), ..Default::default() });
         let steps = vec![MacroStep::PlayClip { clip_id: "c_9".into() }];
         assert!(!needs_admission(&steps));
-        let out = run_macro(rec.clone(), Arc::new(steps), MacroCancel::new().token()).await;
+        let out = run_macro(rec.clone(), Arc::new(steps), MacroCancel::new().token(), StartedClips::default()).await;
         assert_eq!(out, MacroOutcome::Completed);
         assert_eq!(rec.names(), vec!["play c_9 true"]);
     }
@@ -316,7 +337,7 @@ mod tests {
         let rec = Arc::new(Rec { refuse: Some(1500), ..Default::default() });
         let steps = vec![MacroStep::SetFx { enabled: true }, MacroStep::PlayClip { clip_id: "c_1".into() }];
         assert!(needs_admission(&steps));
-        let out = run_macro(rec.clone(), Arc::new(steps), MacroCancel::new().token()).await;
+        let out = run_macro(rec.clone(), Arc::new(steps), MacroCancel::new().token(), StartedClips::default()).await;
         assert_eq!(out, MacroOutcome::RateLimited(1500));
         assert_eq!(rec.names(), vec!["limited 1500"]);
     }
@@ -325,7 +346,7 @@ mod tests {
     async fn steps_without_plays_skip_admission() {
         let rec = Arc::new(Rec { refuse: Some(1500), ..Default::default() });
         let steps = vec![MacroStep::ToggleFx, MacroStep::ToggleMicMute];
-        let out = run_macro(rec.clone(), Arc::new(steps), MacroCancel::new().token()).await;
+        let out = run_macro(rec.clone(), Arc::new(steps), MacroCancel::new().token(), StartedClips::default()).await;
         assert_eq!(out, MacroOutcome::Completed);
         assert_eq!(rec.names().len(), 2);
     }
@@ -339,7 +360,7 @@ mod tests {
             MacroStep::Wait { ms: 10_000 },
             MacroStep::PlayClip { clip_id: "b".into() },
         ]);
-        let task = tokio::spawn(run_macro(rec.clone(), steps, cancel.token()));
+        let task = tokio::spawn(run_macro(rec.clone(), steps, cancel.token(), StartedClips::default()));
         tokio::time::sleep(Duration::from_millis(100)).await;
         cancel.cancel_all();
         let out = task.await.unwrap_or(MacroOutcome::Completed);
@@ -356,7 +377,7 @@ mod tests {
         let fresh = cancel.token();
         assert!(!fresh.is_cancelled());
         let rec = Arc::new(Rec::default());
-        let out = run_macro(rec.clone(), Arc::new(vec![MacroStep::ToggleFx]), old).await;
+        let out = run_macro(rec.clone(), Arc::new(vec![MacroStep::ToggleFx]), old, StartedClips::default()).await;
         assert_eq!(out, MacroOutcome::Cancelled);
         assert!(rec.names().is_empty());
     }
@@ -364,5 +385,22 @@ mod tests {
     #[test]
     fn played_ids() {
         assert_eq!(played_clip_ids(&all_steps()), vec!["c_1".to_string()]);
+        assert!(has_play_steps(&[MacroStep::PlayRandom { collection_id: "col_1".into() }]));
+        assert!(!has_play_steps(&[MacroStep::ToggleFx, MacroStep::Wait { ms: 10 }]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn random_picks_are_recorded_for_the_release() {
+        let rec = Arc::new(Rec::default());
+        let started = StartedClips::default();
+        let steps = Arc::new(vec![
+            MacroStep::PlayRandom { collection_id: "col_1".into() },
+            MacroStep::PlayClip { clip_id: "c_1".into() },
+            MacroStep::PlayRandom { collection_id: "col_empty".into() },
+            MacroStep::PlayRandom { collection_id: "col_2".into() },
+        ]);
+        let out = run_macro(rec.clone(), steps, MacroCancel::new().token(), started.clone()).await;
+        assert_eq!(out, MacroOutcome::Completed);
+        assert_eq!(*started.lock(), vec!["col_1_pick".to_string(), "col_2_pick".to_string()]);
     }
 }
