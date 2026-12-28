@@ -11,7 +11,7 @@ pub mod thread;
 
 pub use foreground::foreground_process_name;
 pub use mouse::{MouseButton, MouseEvent, MouseHook, start_mouse_hook};
-pub use net::{computer_name, lan_ipv4_addresses};
+pub use net::{computer_name, is_lan_interface, lan_ipv4_addresses, public_network_connected};
 pub use thread::{ProAudioGuard, boost_current_thread_pro_audio};
 
 /// Errors from OS integration calls.

@@ -65,6 +65,8 @@ class FingerprintTest {
         assertEquals("0123 4567", Fingerprint.short(FP))
         assertEquals("0123 4567", Fingerprint.short(FP.uppercase().chunked(2).joinToString(":")))
         assertEquals(Fingerprint.SHORT_LENGTH, Fingerprint.short(FP).replace(" ", "").length)
+        // Character for character what the desktop shows (sounder-server `fingerprint_short`).
+        assertEquals("AB12 CD34", Fingerprint.short("ab12cd34" + "0".repeat(56)))
     }
 
     @Test

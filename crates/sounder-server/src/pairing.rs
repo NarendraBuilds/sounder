@@ -162,9 +162,10 @@ pub(crate) fn qr_svg(data: &str) -> String {
     String::new()
 }
 
-/// First 8 hex chars of the fingerprint grouped in fours, e.g. `ab12 cd34`.
+/// First 8 hex chars of the fingerprint, uppercase and grouped in fours (`AB12 CD34`), as the
+/// phone shows it for the manual comparison.
 pub(crate) fn fingerprint_short(fingerprint: &str) -> String {
-    let head: Vec<char> = fingerprint.chars().take(8).collect();
+    let head: Vec<char> = fingerprint.chars().take(8).map(|c| c.to_ascii_uppercase()).collect();
     head.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join(" ")
 }
 
@@ -272,8 +273,9 @@ mod tests {
 
     #[test]
     fn short_fingerprint_is_grouped() {
-        assert_eq!(fingerprint_short("ab12cd34ef567890"), "ab12 cd34");
-        assert_eq!(fingerprint_short("ab12c"), "ab12 c");
+        // Uppercase, like the phone's `Fingerprint.short`.
+        assert_eq!(fingerprint_short("ab12cd34ef567890"), "AB12 CD34");
+        assert_eq!(fingerprint_short("ab12c"), "AB12 C");
         assert_eq!(fingerprint_short(""), "");
     }
 

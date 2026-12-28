@@ -7,6 +7,11 @@ export type DeckInfo = { listening: boolean, port: number, serverId: string, ser
  */
 addresses: Array<string>, 
 /**
+ * Windows treats the PC's network as Public, so its firewall blocks the phone until the
+ * network is switched to Private. Always false where this can't be detected.
+ */
+publicNetwork: boolean, 
+/**
  * SHA-256 of the TLS certificate, lowercase hex.
  */
 certSha256: string, pairedDevices: Array<PairedDevice>, mdnsAdvertising: boolean, lastError: string | null, };

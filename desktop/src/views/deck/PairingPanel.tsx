@@ -4,8 +4,12 @@ import type { PairingInfo } from "../../bindings";
 import { Icon } from "../../components/Icon";
 import { useNow } from "../../hooks/timing";
 import { formatCountdown } from "../../lib/format";
+import { useApp } from "../../store/app";
 import { toast } from "../../store/toasts";
 import { useUi } from "../../store/ui";
+
+/** Where Windows switches a network from Public to Private. */
+export const PRIVATE_NETWORK_FIX = "Settings → Network & internet → Wi-Fi/Ethernet → your network → Network profile type → Private";
 
 /** The QR SVG as an `<img>`-safe data URL (never injected as markup). */
 export function qrDataUrl(svg: string): string {
@@ -17,11 +21,23 @@ export function groupCode(code: string): string {
   return code.replace(/(.{4})(?=.)/g, "$1 ");
 }
 
-/** Open pairing window. Clears itself when the code expires. */
+/**
+ * The server's current addresses when the open pairing code lists others (DHCP renewal, another
+ * network), else `null`. Only a listening server with at least one address counts.
+ */
+export function changedHosts(pairing: PairingInfo, deck: { listening: boolean; addresses: string[] } | undefined): string[] | null {
+  if (!deck?.listening || deck.addresses.length === 0) return null;
+  const same = deck.addresses.length === pairing.hosts.length && deck.addresses.every((a, i) => a === pairing.hosts[i]);
+  return same ? null : deck.addresses;
+}
+
+/** Open pairing window. Clears itself when the code expires; renews itself when the PC's address changes. */
 export function ActivePairing({ pairing }: { pairing: PairingInfo }) {
   const now = useNow(250);
   const clear = useUi((s) => s.clearPairing);
   const cancel = useUi((s) => s.cancelPairing);
+  const begin = useUi((s) => s.beginPairing);
+  const deck = useApp((s) => s.state?.deck);
   const remaining = pairing.expiresAt - now;
   const expired = remaining <= 0;
 
@@ -32,6 +48,15 @@ export function ActivePairing({ pairing }: { pairing: PairingInfo }) {
     clear();
     toast("info", "Pairing code expired. Start again to pair a phone.");
   }, [expired, clear]);
+
+  // The QR code carries the addresses: a stale one sends the phone to the wrong place.
+  const moved = changedHosts(pairing, deck)?.join(",") ?? null;
+  const renewedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (moved === null || expired || renewedFor.current === moved) return;
+    renewedFor.current = moved;
+    void begin();
+  }, [moved, expired, begin]);
 
   return (
     <div className="pairing" aria-live="polite">
@@ -58,7 +83,15 @@ export function ActivePairing({ pairing }: { pairing: PairingInfo }) {
             {formatCountdown(remaining)}
           </span>
         </div>
-        <p className="hint">Phone and PC must be on the same Wi-Fi. If the phone can't connect, allow Sounder through the Windows firewall (private networks).</p>
+        {deck?.publicNetwork && (
+          <p className="callout warn" role="alert">
+            Windows treats this network as <strong>Public</strong>, so its firewall blocks the phone. Switch it to Private: {PRIVATE_NETWORK_FIX}.
+          </p>
+        )}
+        <p className="hint">
+          Phone and PC must be on the same Wi-Fi. If the phone can't connect, make sure Windows treats the network as Private (not Public) and that Sounder is
+          allowed through the Windows firewall.
+        </p>
         <button type="button" className="btn" onClick={() => void cancel()}>
           <Icon name="close" size={16} /> Cancel pairing
         </button>

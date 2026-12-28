@@ -144,6 +144,18 @@ impl AppCore {
         }
     }
 
+    /// Release the hold-to-play clips among `clip_ids` that are still held, e.g. after the deck
+    /// that pressed them disconnected. Unlike [`AppCore::release_clip`], a clip that is not held
+    /// is left alone (no early release is noted for a press that may come from another trigger).
+    pub(super) fn release_held_clips(&self, clip_ids: &[ClipId]) {
+        for clip_id in clip_ids {
+            let held = self.holds.lock().clips.get(clip_id).is_some_and(|h| h.held);
+            if held {
+                self.release_clip(clip_id);
+            }
+        }
+    }
+
     /// Audition a clip in the monitor only (never rate-limited, never reaches the virtual mic).
     pub fn preview_clip(&self, clip_id: &str) -> CoreResult<()> {
         let clip = self.library.get_clip(clip_id)?.ok_or_else(|| CoreError::NotFound("Clip not found".into()))?;

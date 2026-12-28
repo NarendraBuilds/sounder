@@ -1,12 +1,17 @@
 //! mDNS / DNS-SD advertising (PROTOCOL.md §1): `_sounder._tcp.local.` with the server name as the
 //! instance name and TXT `id`, `name`, `proto`, `fp`.
 //!
+//! The record's addresses are not fixed at registration. mdns-sd re-reads the interfaces every
+//! few seconds and announces the current IPv4 addresses of the physical LAN adapters, so a DHCP
+//! change or a move to another network reaches the phone without a restart. Virtual,
+//! VPN, link-local and loopback adapters are excluded (see [`advertise_on`]).
+//!
 //! Discovery is a convenience only, so every failure here is reported to the caller as a string
 //! and treated as non-fatal by the server.
 
 use std::net::IpAddr;
 
-use mdns_sd::{IfKind, ServiceDaemon, ServiceInfo};
+use mdns_sd::{IfKind, IfPredicate, ServiceDaemon, ServiceInfo};
 use sounder_model::{DECK_PROTOCOL_VERSION, MDNS_SERVICE_TYPE};
 
 /// Longest instance name we publish (bytes). DNS labels are capped at 63 bytes and mdns-sd
@@ -42,8 +47,6 @@ pub(crate) struct Advertisement {
     pub port: u16,
     /// Full certificate fingerprint; only the first 16 hex chars are published.
     pub fingerprint: String,
-    /// LAN addresses to announce; empty = let mdns-sd use the addresses of all interfaces.
-    pub addresses: Vec<IpAddr>,
 }
 
 impl MdnsAdvertiser {
@@ -52,10 +55,10 @@ impl MdnsAdvertiser {
         let info = service_info(ad)?;
         let fullname = info.get_fullname().to_owned();
         let daemon = ServiceDaemon::new().map_err(|e| format!("mdns daemon: {e}"))?;
-        if ad.addresses.is_empty()
-            && let Err(e) = daemon.disable_interface(IfKind::IPv6)
-        {
-            tracing::debug!(error = %e, "could not restrict mDNS to IPv4");
+        // Evaluated again on every interface check, so adapters that appear later are filtered too.
+        let lan_only = IfPredicate::new(|intf| !advertise_on(&intf.name, intf.ip()));
+        if let Err(e) = daemon.disable_interface(IfKind::Predicate(lan_only)) {
+            tracing::debug!(error = %e, "could not restrict mDNS to LAN adapters");
         }
         if let Err(e) = daemon.register(info) {
             let _ = daemon.shutdown();
@@ -76,7 +79,16 @@ impl MdnsAdvertiser {
     }
 }
 
-/// Build the DNS-SD record for `ad`.
+/// Whether to announce on the adapter `name` with address `ip`: IPv4 on a physical LAN adapter
+/// only, like the addresses of the pairing QR code.
+fn advertise_on(name: &str, ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => sounder_platform::is_lan_interface(name, v4),
+        IpAddr::V6(_) => false,
+    }
+}
+
+/// Build the DNS-SD record for `ad`, with addresses that follow the interfaces.
 pub(crate) fn service_info(ad: &Advertisement) -> Result<ServiceInfo, String> {
     let instance = instance_name(&ad.server_name);
     let host = host_name(&ad.server_id);
@@ -90,13 +102,9 @@ pub(crate) fn service_info(ad: &Advertisement) -> Result<ServiceInfo, String> {
         ("proto", proto.as_str()),
         ("fp", fp.as_str()),
     ];
-    let info = if ad.addresses.is_empty() {
-        ServiceInfo::new(MDNS_SERVICE_TYPE, &instance, &host, (), ad.port, &props[..])
-            .map(ServiceInfo::enable_addr_auto)
-    } else {
-        ServiceInfo::new(MDNS_SERVICE_TYPE, &instance, &host, ad.addresses.as_slice(), ad.port, &props[..])
-    };
-    info.map_err(|e| format!("mdns service info: {e}"))
+    ServiceInfo::new(MDNS_SERVICE_TYPE, &instance, &host, (), ad.port, &props[..])
+        .map(ServiceInfo::enable_addr_auto)
+        .map_err(|e| format!("mdns service info: {e}"))
 }
 
 /// The instance name: the server name, trimmed and shortened to fit a DNS label.
@@ -130,19 +138,18 @@ fn truncate_bytes(s: &str, max: usize) -> String {
 mod tests {
     use super::*;
 
-    fn ad(name: &str, addresses: Vec<IpAddr>) -> Advertisement {
+    fn ad(name: &str) -> Advertisement {
         Advertisement {
             server_name: name.to_owned(),
             server_id: "srv_1a2B".to_owned(),
             port: 47820,
             fingerprint: "0123456789abcdef".repeat(4),
-            addresses,
         }
     }
 
     #[test]
     fn record_has_protocol_txt() {
-        let info = service_info(&ad("Gaming Rig", vec!["192.168.1.10".parse().expect("ip")])).expect("info");
+        let info = service_info(&ad("Gaming Rig")).expect("info");
         assert_eq!(info.get_fullname(), format!("Gaming Rig.{MDNS_SERVICE_TYPE}"));
         assert_eq!(info.get_hostname(), "sounder-srv-1a2b.local.");
         assert_eq!(info.get_port(), 47820);
@@ -150,13 +157,23 @@ mod tests {
         assert_eq!(info.get_property_val_str("name"), Some("Gaming Rig"));
         assert_eq!(info.get_property_val_str("proto"), Some("1"));
         assert_eq!(info.get_property_val_str("fp"), Some("0123456789abcdef"));
-        assert!(!info.is_addr_auto());
+        // Addresses follow the interfaces (DHCP renewals, network changes).
+        assert!(info.is_addr_auto());
+        assert!(info.get_addresses().is_empty());
     }
 
     #[test]
-    fn no_addresses_means_auto() {
-        let info = service_info(&ad("Rig", Vec::new())).expect("info");
-        assert!(info.is_addr_auto());
+    fn announces_on_lan_ipv4_adapters_only() {
+        let ip = |s: &str| s.parse::<IpAddr>().expect("ip");
+        assert!(advertise_on("Wi-Fi", ip("192.168.1.10")));
+        assert!(advertise_on("en0", ip("10.0.0.5")));
+        assert!(!advertise_on("Wi-Fi", ip("fe80::1")));
+        assert!(!advertise_on("Ethernet", ip("2001:db8::5")));
+        assert!(!advertise_on("vEthernet (WSL)", ip("172.29.0.1")));
+        assert!(!advertise_on("Tailscale", ip("100.100.1.2")));
+        assert!(!advertise_on("Loopback Pseudo-Interface 1", ip("127.0.0.1")));
+        assert!(!advertise_on("lo0", ip("127.0.0.1")));
+        assert!(!advertise_on("Ethernet", ip("169.254.10.20")));
     }
 
     #[test]
@@ -167,7 +184,7 @@ mod tests {
         assert!(long.starts_with(&name));
         assert_eq!(instance_name("  \n "), "Sounder");
         assert_eq!(host_name("___"), "sounder.local.");
-        service_info(&ad(&long, Vec::new())).expect("long name still valid");
+        service_info(&ad(&long)).expect("long name still valid");
     }
 
     #[test]
@@ -181,7 +198,7 @@ mod tests {
     #[test]
     #[ignore = "uses the network (multicast)"]
     fn advertises_on_the_network() {
-        let advertiser = MdnsAdvertiser::start(&ad("Sounder Test", Vec::new())).expect("start");
+        let advertiser = MdnsAdvertiser::start(&ad("Sounder Test")).expect("start");
         std::thread::sleep(std::time::Duration::from_millis(200));
         advertiser.stop();
     }

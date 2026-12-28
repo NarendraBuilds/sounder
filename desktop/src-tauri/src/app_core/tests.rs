@@ -409,6 +409,18 @@ async fn deck_bridge_outliving_the_core_degrades() {
     drop(_dir);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_deck_releases_only_the_clips_still_held() {
+    let f = fixture();
+    let bridge = DeckBridge::new(&f.core);
+    assert!(f.core.holds.lock().begin("c_held", Instant::now()));
+    // The phone lost Wi-Fi with a finger on `c_held`; `c_tap` was a plain play.
+    bridge.release_pressed("d_1", vec!["c_held".into(), "c_tap".into()]);
+    let holds = f.core.holds.lock();
+    assert!(!holds.clips.contains_key("c_held"), "the hold ended");
+    assert!(holds.early.is_empty(), "no early release is noted for clips that were not held");
+}
+
 // ---------- explore & import ----------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

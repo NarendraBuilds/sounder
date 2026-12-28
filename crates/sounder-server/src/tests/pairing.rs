@@ -22,7 +22,7 @@ async fn pairing_info_describes_the_server() {
     assert!(info.uri.starts_with("sounder://pair?v=1&h="), "{}", info.uri);
     assert!(info.uri.contains(&format!("&p={}&c={}&fp={}&id=srv_test&n=Test%20Rig", t.port, info.code, t.fingerprint)));
     assert!(info.qr_svg.contains("<svg"));
-    assert_eq!(info.fingerprint_short, format!("{} {}", &t.fingerprint[..4], &t.fingerprint[4..8]));
+    assert_eq!(info.fingerprint_short, format!("{} {}", &t.fingerprint[..4], &t.fingerprint[4..8]).to_uppercase());
     assert!(info.expires_at >= before + 300_000 && info.expires_at <= now_ms() + 300_000);
 
     // A new window replaces the old code.

@@ -34,6 +34,9 @@ pub struct DeckInfo {
     pub server_name: String,
     /// LAN IPv4 addresses the phone can reach.
     pub addresses: Vec<String>,
+    /// Windows treats the PC's network as Public, so its firewall blocks the phone until the
+    /// network is switched to Private. Always false where this can't be detected.
+    pub public_network: bool,
     /// SHA-256 of the TLS certificate, lowercase hex.
     pub cert_sha256: String,
     pub paired_devices: Vec<PairedDevice>,

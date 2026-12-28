@@ -12,6 +12,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import app.sounder.deck.data.WifiLatencyLock
 import app.sounder.deck.pairing.PairingUri
 import app.sounder.deck.ui.DeckApp
 import app.sounder.deck.ui.DeckViewModel
@@ -26,7 +27,8 @@ import kotlinx.coroutines.launch
  * Single activity hosting the Compose UI.
  *
  * Handles `sounder://pair?...` deep links, connects while started and disconnects while stopped, and applies
- * the deck's keep-screen-on and landscape-lock preferences while the deck is shown.
+ * the deck's keep-screen-on and landscape-lock preferences while the deck is shown. While started with the deck
+ * open and connecting or connected, it also holds the low-latency Wi-Fi lock.
  */
 class MainActivity : ComponentActivity() {
     private val vm: DeckViewModel by viewModels { DeckViewModel.Factory }
@@ -59,6 +61,19 @@ class MainActivity : ComponentActivity() {
                     } else {
                         ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     }
+                }
+            }
+        }
+
+        val wifiLock = (application as SounderDeckApp).container.wifiLock
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                try {
+                    combine(vm.screen, vm.status) { screen, status -> WifiLatencyLock.wanted(screen == Screen.Deck, status) }
+                        .distinctUntilChanged()
+                        .collect(wifiLock::hold)
+                } finally {
+                    wifiLock.hold(false)
                 }
             }
         }

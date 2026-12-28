@@ -6,7 +6,7 @@ import { useApp } from "../src/store/app";
 import { useToasts } from "../src/store/toasts";
 import { useUi } from "../src/store/ui";
 import { DeckView, groupFingerprint, parsePort } from "../src/views/deck/DeckView";
-import { groupCode, qrDataUrl } from "../src/views/deck/PairingPanel";
+import { PRIVATE_NETWORK_FIX, changedHosts, groupCode, qrDataUrl } from "../src/views/deck/PairingPanel";
 import { actAsync, boot, renderUi, settle, shutdown, type Harness } from "./helpers";
 
 afterEach(shutdown);
@@ -101,6 +101,55 @@ describe("deck pairing", () => {
     expect(screen.queryByRole("timer") === null).toBe(true);
     const list = screen.getByRole("list", { name: "Paired devices" });
     expect(list.querySelectorAll("li").length).toBe(before + 1);
+  });
+
+  test("a Public network profile is flagged with the fix; the hint names it too", async () => {
+    const h = await bootDeck({ autoPairAfterMs: null });
+    await renderUi(<DeckView />);
+    await actAsync(() => fireEvent.click(screen.getByRole("button", { name: /Pair a phone/ })));
+    await settle();
+    expect(screen.queryByRole("alert") === null).toBe(true);
+    expect(screen.getByText(/treats the network as Private \(not Public\)/)).toBeTruthy();
+
+    h.mock.state.deck.publicNetwork = true;
+    await actAsync(() => h.mock.state.emitState());
+    await settle();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Public");
+    expect(alert.textContent).toContain(PRIVATE_NETWORK_FIX);
+    expect(PRIVATE_NETWORK_FIX).toBe("Settings → Network & internet → Wi-Fi/Ethernet → your network → Network profile type → Private");
+  });
+
+  test("the pairing code is renewed once when the PC's address changes", async () => {
+    const h = await bootDeck({ autoPairAfterMs: null });
+    await renderUi(<DeckView />);
+    await actAsync(() => fireEvent.click(screen.getByRole("button", { name: /Pair a phone/ })));
+    await settle();
+    expect(useUi.getState().pairing?.hosts).toEqual(["192.168.1.42"]);
+    h.clearCalls();
+
+    // DHCP gave the PC a new address while the QR code was on screen.
+    h.mock.state.deck.addresses = ["192.168.1.57"];
+    await actAsync(() => h.mock.state.emitState());
+    await settle(300);
+    expect(h.calls("begin_pairing")).toEqual([{}]);
+    expect(useUi.getState().pairing?.hosts).toEqual(["192.168.1.57"]);
+    expect(screen.getByText("192.168.1.57:" + useUi.getState().pairing?.port)).toBeTruthy();
+
+    // Unchanged state does not renew again.
+    await actAsync(() => h.mock.state.emitState());
+    await settle(300);
+    expect(h.calls("begin_pairing")).toEqual([{}]);
+  });
+
+  test("changedHosts compares the code's hosts with the listening server's", () => {
+    const pairing = fakePairing(60_000);
+    expect(changedHosts(pairing, undefined)).toBeNull();
+    expect(changedHosts(pairing, { listening: true, addresses: ["192.168.1.42"] })).toBeNull();
+    expect(changedHosts(pairing, { listening: false, addresses: ["10.0.0.5"] })).toBeNull();
+    expect(changedHosts(pairing, { listening: true, addresses: [] })).toBeNull();
+    expect(changedHosts(pairing, { listening: true, addresses: ["10.0.0.5"] })).toEqual(["10.0.0.5"]);
+    expect(changedHosts(pairing, { listening: true, addresses: ["192.168.1.42", "10.0.0.5"] })).toEqual(["192.168.1.42", "10.0.0.5"]);
   });
 
   test("the button is disabled while the deck server is off", async () => {

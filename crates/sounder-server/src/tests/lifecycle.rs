@@ -1,6 +1,7 @@
 //! Broadcasts, revocation, back-pressure, timeouts, shutdown and identity persistence.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -9,7 +10,7 @@ use sounder_model::deck::{ServerMsg, close_code};
 use super::support::{Client, Event, FakeBackend, TestServer, test_config, test_timeouts, wait_until};
 use crate::identity::{CERT_FILE, KEY_FILE};
 use crate::registry::{CLOSE_NORMAL, CLOSE_POLICY};
-use crate::shared::Timeouts;
+use crate::shared::{NetworkInfo, Timeouts};
 use crate::{DeckServer, ServerError};
 
 fn show_page(page: &str) -> ServerMsg {
@@ -200,6 +201,43 @@ async fn runtime_info_reports_the_listener() {
     assert_eq!(info.cert_sha256, t.fingerprint);
     assert!(!info.mdns_advertising, "mDNS disabled in tests");
     assert!(info.connected.is_empty());
+    t.server.shutdown().await;
+}
+
+#[tokio::test]
+async fn network_changes_are_picked_up() {
+    let t = TestServer::start().await;
+    let network = Arc::new(parking_lot::Mutex::new(NetworkInfo {
+        addresses: vec!["192.168.77.20".into()],
+        public_network: Some(true),
+    }));
+    let probe = {
+        let network = network.clone();
+        move || network.lock().clone()
+    };
+    let watcher =
+        tokio::spawn(crate::watch_network(Arc::downgrade(&t.server.inner.shared), Duration::from_millis(20), probe));
+    let backend = t.backend.clone();
+    let changes = || backend.network_changes.load(Ordering::Relaxed);
+
+    wait_until("first change reported", || changes() == 1).await;
+    let info = t.server.runtime_info();
+    assert_eq!(info.addresses, ["192.168.77.20"]);
+    assert_eq!(info.public_network, Some(true));
+    // The pairing QR code lists the current addresses.
+    assert_eq!(t.server.begin_pairing(Duration::from_secs(60)).hosts, ["192.168.77.20"]);
+
+    // Unchanged readings are not reported.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(changes(), 1);
+
+    // DHCP renewal on another address; the network is made Private.
+    *network.lock() = NetworkInfo { addresses: vec!["192.168.77.31".into()], public_network: Some(false) };
+    wait_until("second change reported", || changes() == 2).await;
+    let info = t.server.runtime_info();
+    assert_eq!(info.addresses, ["192.168.77.31"]);
+    assert_eq!(info.public_network, Some(false));
+    watcher.abort();
     t.server.shutdown().await;
 }
 

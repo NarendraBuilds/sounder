@@ -1,11 +1,12 @@
 //! Transport, pinning and `hello` authentication (PROTOCOL.md §2, §4).
 
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use sounder_model::deck::close_code;
+use sounder_model::deck::{ServerMsg, close_code};
 
-use super::support::{Client, TestServer, get_health, hello_msg, test_timeouts, tls_connect};
+use super::support::{Client, TestServer, get_health, hello_msg, test_timeouts, tls_connect, wait_until};
 
 #[tokio::test]
 async fn health_reports_server_identity() {
@@ -136,5 +137,47 @@ async fn same_device_may_hold_two_connections() {
     assert_eq!(t.server.runtime_info().connected.len(), 1);
     b.close().await;
     t.wait_status("disconnect after the last connection", |calls| calls.iter().any(|c| !c.1)).await;
+    t.server.shutdown().await;
+}
+
+#[tokio::test]
+async fn broadcasts_while_authenticating_follow_the_initial_frames() {
+    let t = TestServer::start().await;
+    t.backend.add_device("d_1", "secret");
+    let gate = t.backend.hold_snapshot();
+    let mut c = t.connect().await;
+    c.send(hello_msg("d_1", "secret")).await;
+    let backend = t.backend.clone();
+    wait_until("snapshot being built", || backend.snapshots.load(Ordering::Relaxed) == 1).await;
+
+    // A change made while the snapshot is built must still reach the phone, after the snapshot.
+    t.server.broadcast(&ServerMsg::ShowPage { page_id: "favorites".into() });
+    drop(gate);
+    assert_eq!(c.recv_ev().await, "welcome");
+    assert_eq!(c.recv_ev().await, "librarySnapshot");
+    assert_eq!(c.recv_ev().await, "state");
+    assert_eq!(c.recv().await, json!({"ev":"showPage","pageId":"favorites"}));
+    assert!(c.quiet_for(Duration::from_millis(100)).await.is_none());
+    t.server.shutdown().await;
+}
+
+#[tokio::test]
+async fn device_revoked_while_authenticating_is_refused() {
+    let t = TestServer::start().await;
+    t.backend.add_device("d_1", "secret");
+    let gate = t.backend.hold_snapshot();
+    let mut c = t.connect().await;
+    c.send(hello_msg("d_1", "secret")).await;
+    let backend = t.backend.clone();
+    // The token was accepted; the session is building its snapshot when the user revokes.
+    wait_until("snapshot being built", || backend.snapshots.load(Ordering::Relaxed) == 1).await;
+    t.backend.remove_device("d_1");
+    t.server.disconnect_device("d_1", true);
+    drop(gate);
+
+    assert_eq!(c.recv().await, json!({"ev":"revoked"}));
+    c.expect_close(close_code::REVOKED).await;
+    assert!(t.server.runtime_info().connected.is_empty());
+    assert!(t.backend.status_calls().iter().all(|call| call.0 != "d_1"), "never reported connected");
     t.server.shutdown().await;
 }
