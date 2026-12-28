@@ -9,4 +9,8 @@ pinnedProfileId: string | null, startMinimized: boolean, closeToTray: boolean,
 /**
  * Look for a new release on GitHub shortly after startup.
  */
-checkForUpdates: boolean, };
+checkForUpdates: boolean, 
+/**
+ * The user acknowledged the personal-use notice for Valorant Wiki voice lines (shown once, before the first add).
+ */
+valorantLinesNoticeAccepted: boolean, };

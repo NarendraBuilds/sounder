@@ -112,11 +112,11 @@ pub(crate) fn content_type(resp: &Response) -> Option<String> {
     (!essence.is_empty()).then_some(essence)
 }
 
-fn is_document_mime(mime: &str) -> bool {
+pub(crate) fn is_document_mime(mime: &str) -> bool {
     mime.starts_with("text/") || mime.contains("html") || mime.contains("json") || mime.contains("xml") || mime.contains("javascript")
 }
 
-fn is_audio_mime(mime: &str) -> bool {
+pub(crate) fn is_audio_mime(mime: &str) -> bool {
     mime.starts_with("audio/") || mime == "application/ogg"
 }
 

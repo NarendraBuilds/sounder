@@ -7,6 +7,7 @@ import { hotkeyHandlers } from "./handlers-hotkeys";
 import { libraryHandlers } from "./handlers-library";
 import { playbackHandlers, startMeters } from "./handlers-playback";
 import { sampleUpdate, updateHandlers } from "./handlers-updates";
+import { voiceLineHandlers } from "./handlers-voice-lines";
 import { MockState, type MockOptions } from "./state";
 import type { Handler, Handlers } from "./types";
 
@@ -57,6 +58,7 @@ export function createMockBackend(options?: MockOptions): MockBackend {
     ...hotkeyHandlers(state),
     ...deckHandlers(state),
     ...exploreHandlers(state),
+    ...voiceLineHandlers(state),
     ...updateHandlers(state),
   };
   if (state.opts.meters) startMeters(state);

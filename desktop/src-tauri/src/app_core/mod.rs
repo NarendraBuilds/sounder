@@ -17,9 +17,12 @@ mod library_tests;
 mod playback;
 mod profiles;
 mod settings;
+mod voice_lines;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod voice_line_tests;
 
 pub use deck::DeckBridge;
 pub use imports::{apply_freesound_hit, merge_download_options, tool_paths};
@@ -221,6 +224,8 @@ pub struct AppCore {
     lib_tx: mpsc::UnboundedSender<LibEvent>,
     lib_rx: Mutex<Option<mpsc::UnboundedReceiver<LibEvent>>>,
     plays: Mutex<PendingPlays>,
+    /// Valorant Wiki voice-line imports (download slots, cancellation, in-flight lines).
+    voice_lines: voice_lines::VoiceLineJobs,
 }
 
 impl AppCore {
@@ -283,6 +288,7 @@ impl AppCore {
             lib_tx,
             lib_rx: Mutex::new(Some(lib_rx)),
             plays: Mutex::new(PendingPlays::default()),
+            voice_lines: voice_lines::VoiceLineJobs::default(),
         })
     }
 

@@ -10,9 +10,15 @@ export type View = "library" | "voice" | "hotkeys" | "deck" | "explore" | "setti
 /** Settings sections. */
 export type SettingsTab = "audio" | "library" | "profiles" | "integrations" | "ui";
 
+/** Explore tabs. */
+export type ExploreTab = "trending" | "freesound" | "agents" | "sources" | "credits";
+
 interface UiStore {
   view: View;
   settingsTab: SettingsTab;
+  exploreTab: ExploreTab;
+  /** Agent whose voice-line panel is open in Explore → Agents (`null` = the agent grid). */
+  voiceLinesAgentId: string | null;
   /** Hotkey being edited in the Hotkeys view (`null` = none). */
   hotkeyDraft: Hotkey | null;
   /** URL waiting for the import confirm dialog. */
@@ -21,6 +27,9 @@ interface UiStore {
   pairing: PairingInfo | null;
   setView(view: View): void;
   openSettings(tab: SettingsTab): void;
+  setExploreTab(tab: ExploreTab): void;
+  /** Open Explore → Agents, on `agentId`'s voice lines (`null` = the agent grid). */
+  openAgentVoiceLines(agentId: string | null): void;
   editHotkey(hotkey: Hotkey | null): void;
   openImport(url: string | null): void;
   beginPairing(): Promise<void>;
@@ -33,6 +42,8 @@ interface UiStore {
 export const initialUi = {
   view: "library" as View,
   settingsTab: "audio" as SettingsTab,
+  exploreTab: "trending" as ExploreTab,
+  voiceLinesAgentId: null as string | null,
   hotkeyDraft: null as Hotkey | null,
   importUrl: null as string | null,
   pairing: null as PairingInfo | null,
@@ -46,6 +57,12 @@ export const useUi = create<UiStore>()((set, get) => ({
   },
   openSettings(tab) {
     set({ view: "settings", settingsTab: tab });
+  },
+  setExploreTab(tab) {
+    set({ exploreTab: tab });
+  },
+  openAgentVoiceLines(agentId) {
+    set({ view: "explore", exploreTab: "agents", voiceLinesAgentId: agentId });
   },
   editHotkey(hotkey) {
     set(hotkey ? { hotkeyDraft: hotkey, view: "hotkeys" } : { hotkeyDraft: null });

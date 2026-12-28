@@ -199,6 +199,8 @@ pub async fn offline_endpoints() -> Endpoints {
         valorant_agents: closed_url("/v1/agents").await,
         freesound_api: closed_url("/apiv2").await,
         ytdlp_latest_release: closed_url("/release").await,
+        valorant_wiki_api: closed_url("/api.php").await,
+        valorant_wiki_audio: closed_url("/valorant/").await,
     }
 }
 

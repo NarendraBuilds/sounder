@@ -91,13 +91,13 @@ export function mockSources(): SourceInfo[] {
     }),
     s({
       id: "valorant-wiki",
-      name: "Valorant Wiki (Fandom)",
-      url: "https://valorant.fandom.com/wiki/Voice_Lines",
-      description: "Reference for agent voice lines. Open a page, then import the audio file URL.",
-      mode: "reference",
+      name: "Valorant Wiki (Fandom) – Voice lines",
+      url: "https://valorant.fandom.com/wiki/Category:Voice_lines",
+      description: "Per-agent voice lines with transcripts. Browse and add them in Explore → VALORANT agents.",
+      mode: "urlImport",
       license: "personalUse",
       tosUrl: "https://www.fandom.com/terms-of-use",
-      notes: "Riot's Legal Jibber Jabber allows non-commercial fan use; never redistribute game audio.",
+      notes: "Audio is © Riot Games; personal, non-commercial use only. Sounder never re-hosts it.",
       defaultTags: { category: ["valorant"] },
     }),
     s({

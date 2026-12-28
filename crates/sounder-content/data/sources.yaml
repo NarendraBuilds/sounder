@@ -261,8 +261,13 @@ sources:
     verifiedAt: "2026-12-28"
     enabled: true
     notes: >-
-      Audio is © Riot Games. Users import single files by their static.wikia.nocookie.net link;
-      transcripts are used to auto-tag the line type. Wiki pages answer bots with HTTP 403.
+      Audio is © Riot Games; personal, non-commercial use only and never re-hosted by Sounder.
+      Explore → VALORANT agents → an agent lists its lines (read through the MediaWiki parse API,
+      api.php?action=parse&page=<Agent>/Quotes, because article pages answer bots with HTTP 403),
+      previews them and adds the chosen ones from static.wikia.nocookie.net/valorant/ (two downloads
+      at a time), tagged with agent, role, line type and language. Single files can still be
+      imported by their static.wikia.nocookie.net link. Set enabled: false in the remote feed to
+      switch voice lines off.
     defaultTags:
       category: [valorant]
 

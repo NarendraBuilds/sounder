@@ -255,6 +255,8 @@ pub struct UiSettings {
     pub close_to_tray: bool,
     /// Look for a new release on GitHub shortly after startup.
     pub check_for_updates: bool,
+    /// The user acknowledged the personal-use notice for Valorant Wiki voice lines (shown once, before the first add).
+    pub valorant_lines_notice_accepted: bool,
 }
 
 impl Default for UiSettings {
@@ -267,6 +269,7 @@ impl Default for UiSettings {
             start_minimized: false,
             close_to_tray: true,
             check_for_updates: true,
+            valorant_lines_notice_accepted: false,
         }
     }
 }

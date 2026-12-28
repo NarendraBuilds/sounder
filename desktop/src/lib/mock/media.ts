@@ -1,6 +1,6 @@
 /**
  * Generated media for the mock backend: a pseudo-QR placeholder SVG (not scannable), short tone
- * WAVs as data URLs (Freesound previews), and deterministic waveform peaks.
+ * WAVs as data URLs (Freesound previews) or bytes (voice-line previews), and deterministic waveform peaks.
  */
 import { hashString, prng } from "./seed";
 
@@ -59,6 +59,11 @@ function base64(bytes: Uint8Array): string {
 
 /** A short mono 8-bit WAV tone (with a decaying envelope) as a `data:` URL. */
 export function toneWavDataUrl(freqHz: number, durationMs = 450, sampleRate = 8000): string {
+  return `data:audio/wav;base64,${base64(toneWav(freqHz, durationMs, sampleRate))}`;
+}
+
+/** A short mono 8-bit WAV tone (with a decaying envelope) as file bytes. */
+export function toneWav(freqHz: number, durationMs = 450, sampleRate = 8000): Uint8Array {
   const n = Math.max(1, Math.round((durationMs / 1000) * sampleRate));
   const buf = new Uint8Array(44 + n);
   const view = new DataView(buf.buffer);
@@ -84,7 +89,7 @@ export function toneWavDataUrl(freqHz: number, durationMs = 450, sampleRate = 80
     const s = Math.sin(2 * Math.PI * freqHz * t) * 0.6 + Math.sin(4 * Math.PI * freqHz * t) * 0.15;
     buf[44 + i] = Math.max(0, Math.min(255, Math.round(128 + 127 * s * env)));
   }
-  return `data:audio/wav;base64,${base64(buf)}`;
+  return buf;
 }
 
 /** Deterministic waveform peaks (0..1) for a clip id, shaped like a short sound with an attack and decay. */

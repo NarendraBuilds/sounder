@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Badge, Section } from "../../components/controls";
 import { Icon } from "../../components/Icon";
 import { useExplore } from "../../store/explore";
-import { useUi } from "../../store/ui";
+import { useUi, type ExploreTab } from "../../store/ui";
 import { AgentsBrowser } from "./AgentsBrowser";
 import { Credits } from "./Credits";
 import { FreesoundPanel } from "./FreesoundPanel";
@@ -70,21 +70,21 @@ export function UrlBox() {
   );
 }
 
-const TABS = [
+const TABS: readonly { id: ExploreTab; label: string }[] = [
   { id: "trending", label: "Trending" },
   { id: "freesound", label: "Freesound" },
   { id: "agents", label: "VALORANT agents" },
   { id: "sources", label: "Sources & tools" },
   { id: "credits", label: "Credits" },
-] as const;
-type Tab = (typeof TABS)[number]["id"];
+];
 
 /** Explore view: URL import, trending, Freesound, VALORANT agents, sources, tools and credits. */
 export function ExploreView() {
   const feed = useExplore((s) => s.feed);
   const loading = useExplore((s) => s.loading);
   const loadFeed = useExplore((s) => s.loadFeed);
-  const [tab, setTab] = useState<Tab>("trending");
+  const tab = useUi((s) => s.exploreTab);
+  const setTab = useUi((s) => s.setExploreTab);
 
   useEffect(() => {
     if (!useExplore.getState().feed) void loadFeed();

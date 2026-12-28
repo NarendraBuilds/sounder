@@ -8,8 +8,11 @@
 //!   or bundled (PRD FR-7.4). Links are deterministic *search* URLs, never guessed item slugs.
 //! * **Valorant agents**: valorant-api.com (unofficial; opt-in) with a bundled fallback list
 //!   (`data/agents.json`, built from the API on 2026-12-28 with icons stripped).
-//!   Note: valorant-api.com's `voiceLine` field is currently `null` for every agent, so no voice-line
-//!   URLs are fetched; Valorant lines come from user URL imports.
+//!   valorant-api.com's `voiceLine` field is `null` for every agent, so no audio comes from it.
+//! * **Valorant voice lines** ([`wiki`]): each agent's `<Agent>/Quotes` page on the Valorant Wiki
+//!   (Fandom), read through the MediaWiki parse API. Lines are listed with their section, transcript
+//!   and line type; audio is only fetched from `static.wikia.nocookie.net/valorant/` URLs found on
+//!   that page, by line id.
 //! * **Freesound** API v2 (user-supplied token) — CC-licensed search and HQ-preview download.
 //!   The API reports licenses by name ("Attribution", "Attribution NonCommercial",
 //!   "Creative Commons 0"); legacy license URLs are mapped too.
@@ -28,7 +31,8 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 use sounder_model::{
-    ExploreFeed, Facet, FreesoundPage, License, SourceInfo, ToolStatus, TrendingItem, UrlInspection, ValorantAgent,
+    AgentVoiceLines, ExploreFeed, Facet, FreesoundPage, License, SourceInfo, ToolStatus, TrendingItem, UrlInspection,
+    ValorantAgent, VoiceLine,
 };
 
 mod agents;
@@ -46,6 +50,7 @@ mod rights;
 pub mod tags;
 mod tools;
 mod whisper;
+pub mod wiki;
 pub mod ytdlp;
 
 #[cfg(test)]
@@ -54,6 +59,7 @@ mod tests;
 pub use classify::{UrlClass, classify_url, parse_web_url};
 pub use data::{FeedDocument, parse_feed_document};
 pub use freesound::freesound_sound_id;
+pub use wiki::{voice_line_key, voice_line_tags};
 
 /// Largest file any importer downloads (PRD: max 50 MB per clip).
 pub const MAX_DOWNLOAD_BYTES: u64 = 50 * 1024 * 1024;
@@ -153,6 +159,10 @@ pub struct Endpoints {
     pub freesound_api: String,
     /// GitHub "latest release" API endpoint for yt-dlp.
     pub ytdlp_latest_release: String,
+    /// Valorant Wiki MediaWiki API (`api.php`); quotes pages are read with `action=parse`.
+    pub valorant_wiki_api: String,
+    /// Voice-line audio must start with this URL (the wiki's CDN folder, ending in `/`).
+    pub valorant_wiki_audio: String,
 }
 
 impl Default for Endpoints {
@@ -161,6 +171,8 @@ impl Default for Endpoints {
             valorant_agents: "https://valorant-api.com/v1/agents?isPlayableCharacter=true".into(),
             freesound_api: "https://freesound.org/apiv2".into(),
             ytdlp_latest_release: "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest".into(),
+            valorant_wiki_api: "https://valorant.fandom.com/api.php".into(),
+            valorant_wiki_audio: "https://static.wikia.nocookie.net/valorant/".into(),
         }
     }
 }
@@ -173,6 +185,8 @@ pub struct ContentService {
     feed: RwLock<feed::FeedState>,
     /// `PATH` used for tool lookup (captured at construction).
     search_path: Option<OsString>,
+    /// Parsed Valorant Wiki quotes pages (30 min).
+    wiki_cache: wiki::WikiCache,
 }
 
 impl ContentService {
@@ -184,7 +198,14 @@ impl ContentService {
         let client = http::build_client(&config.user_agent)?;
         let feed_url = config.remote_feed_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
         let feed = feed::FeedState::from_cache(&config.cache_dir, feed_url);
-        Ok(Self { config, endpoints: Endpoints::default(), client, feed: RwLock::new(feed), search_path: std::env::var_os("PATH") })
+        Ok(Self {
+            config,
+            endpoints: Endpoints::default(),
+            client,
+            feed: RwLock::new(feed),
+            search_path: std::env::var_os("PATH"),
+            wiki_cache: wiki::WikiCache::default(),
+        })
     }
 
     /// Replace the remote endpoints (tests, mirrors).
@@ -235,6 +256,26 @@ impl ContentService {
     /// cache, then the bundled list, when the API is unreachable or the `valorant-api` source is disabled.
     pub async fn valorant_agents(&self, use_api: bool) -> Vec<ValorantAgent> {
         self.valorant_agents_impl(use_api).await
+    }
+
+    /// Voice lines of `agent` from its Valorant Wiki quotes page, in page order (cached for 30 min;
+    /// `refresh` refetches). An agent without a quotes page has no lines. Fails with
+    /// [`ContentError::SourceDisabled`] when the `valorant-wiki` source is switched off,
+    /// [`ContentError::Network`] when the wiki can't be reached and [`ContentError::Parse`] when the
+    /// page no longer has the expected layout.
+    pub async fn agent_voice_lines(&self, agent: &ValorantAgent, refresh: bool) -> Result<AgentVoiceLines> {
+        self.agent_voice_lines_impl(agent, refresh).await
+    }
+
+    /// The audio of one line (by [`VoiceLine::id`](sounder_model::VoiceLine)), for previews. At most
+    /// [`wiki::MAX_VOICE_LINE_BYTES`]; must be audio.
+    pub async fn voice_line_audio(&self, agent: &ValorantAgent, line_id: &str) -> Result<Vec<u8>> {
+        self.voice_line_audio_impl(agent, line_id).await
+    }
+
+    /// Download one line into `dest_dir` with its provenance, attribution and tags.
+    pub async fn download_voice_line(&self, agent: &ValorantAgent, line_id: &str, dest_dir: &Path) -> Result<(VoiceLine, DownloadedAudio)> {
+        self.download_voice_line_impl(agent, line_id, dest_dir).await
     }
 
     /// Freesound text search (API v2), 1-based `page`, 30 per page, clips of 0–30 s.

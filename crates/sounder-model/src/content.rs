@@ -177,3 +177,95 @@ pub enum UrlImportMethod {
     Freesound,
     Unsupported,
 }
+
+/// One voice line from an agent's Valorant Wiki quotes page (`<Agent>/Quotes`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "export-ts", ts(export))]
+pub struct VoiceLine {
+    /// Stable id within the agent's list (the wiki file name, e.g. `JettPick.mp3`).
+    pub id: String,
+    /// Display / clip name: the transcript, else a readable section or file name.
+    pub name: String,
+    /// The transcript as written on the wiki (outer quotes removed), when there is one.
+    pub transcript: Option<String>,
+    /// Page headings above the line, outermost first (`["Abilities", "Blade Storm", "Enemy Cast"]`).
+    pub section: Vec<String>,
+    /// `lineType` facet value derived from the section (and the agent's ultimate), if any.
+    pub line_type: Option<String>,
+    /// Audio file on `static.wikia.nocookie.net/valorant/`, without the cache-busting query.
+    pub audio_url: String,
+    /// The wiki's `File:` page for the audio.
+    pub file_page_url: Option<String>,
+    /// Take number when one transcript has several recordings (1-based), else `None`.
+    pub take: Option<u32>,
+    /// Library clip imported from this audio URL, if any ("Added").
+    pub clip_id: Option<String>,
+}
+
+/// An agent's voice lines from the Valorant Wiki, in page order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "export-ts", ts(export))]
+pub struct AgentVoiceLines {
+    pub agent_id: String,
+    pub agent_name: String,
+    /// The wiki page the lines came from.
+    pub page_url: String,
+    pub lines: Vec<VoiceLine>,
+    /// Personal-use reminder shown before the first import.
+    pub rights_notice: String,
+}
+
+/// Outcome of importing one voice line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "export-ts", ts(export))]
+pub enum VoiceLineStatus {
+    /// Downloaded and added to the library.
+    Imported,
+    /// Already in the library (same audio URL) or being imported by another request.
+    Skipped,
+    Failed,
+    /// Not attempted because the import was cancelled.
+    Cancelled,
+}
+
+/// Result for one requested line.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "export-ts", ts(export))]
+pub struct VoiceLineResult {
+    pub line_id: String,
+    pub status: VoiceLineStatus,
+    /// The new clip, or the existing one for skipped duplicates.
+    pub clip_id: Option<String>,
+    pub error: Option<String>,
+}
+
+/// `import_voice_lines` result: one entry per requested line, in request order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "export-ts", ts(export))]
+pub struct VoiceLineImportSummary {
+    pub agent_id: String,
+    pub results: Vec<VoiceLineResult>,
+    pub imported: u32,
+    pub skipped: u32,
+    pub failed: u32,
+    /// The import was cancelled before every line was attempted.
+    pub cancelled: bool,
+}
+
+/// `app://voice-line-import`: one line of an `import_voice_lines` call finished.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "export-ts", ts(export))]
+pub struct VoiceLineProgress {
+    pub agent_id: String,
+    pub result: VoiceLineResult,
+    /// Lines finished so far in this call (including this one).
+    pub done: u32,
+    /// Lines requested in this call.
+    pub total: u32,
+}

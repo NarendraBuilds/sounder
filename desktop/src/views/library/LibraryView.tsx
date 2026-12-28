@@ -44,28 +44,44 @@ function EmptyState() {
   const query = useLibrary((s) => s.query);
   const setQuery = useLibrary((s) => s.setQuery);
   const setView = useUi((s) => s.setView);
+  const openAgentVoiceLines = useUi((s) => s.openAgentVoiceLines);
+  const agents = useData((s) => s.agents);
   const filtered = selectionCount(query.facets) > 0 || !!query.text || !!query.collectionId;
   if (filtered) {
+    const agentIds = query.facets.agent ?? [];
+    const valorant = (query.facets.category ?? []).includes("valorant") || agentIds.length > 0;
+    const agent = agentIds.length === 1 ? agents.find((a) => a.id === agentIds[0]) : undefined;
     return (
       <div className="empty">
         <p className="empty-title">No clips match</p>
         <p>Try fewer filters or a different search.</p>
-        <button type="button" className="btn" onClick={() => setQuery({ sort: query.sort })}>
-          Clear search & filters
-        </button>
+        {valorant && <p>Valorant voice lines aren't bundled with Sounder: add the ones you want from the Valorant Wiki in Explore → VALORANT agents.</p>}
+        <div className="row-gap">
+          {valorant && (
+            <button type="button" className="btn btn-primary" onClick={() => openAgentVoiceLines(agent?.id ?? null)}>
+              {agent ? `Get ${agent.name} voice lines` : "Browse voice lines in Explore → Agents"}
+            </button>
+          )}
+          <button type="button" className="btn" onClick={() => setQuery({ sort: query.sort })}>
+            Clear search & filters
+          </button>
+        </div>
       </div>
     );
   }
   return (
     <div className="empty">
       <p className="empty-title">Your library is empty</p>
-      <p>Drop audio files here, import from a file, or grab sounds in Explore.</p>
+      <p>Drop audio files here, import from a file, or grab sounds in Explore (Valorant voice lines are under Explore → VALORANT agents).</p>
       <div className="row-gap">
         <button type="button" className="btn btn-primary" onClick={() => void importFromDialog()}>
           Import files
         </button>
         <button type="button" className="btn" onClick={() => setView("explore")}>
           Open Explore
+        </button>
+        <button type="button" className="btn" onClick={() => openAgentVoiceLines(null)}>
+          Valorant voice lines
         </button>
       </div>
     </div>

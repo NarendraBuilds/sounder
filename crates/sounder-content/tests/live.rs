@@ -61,3 +61,48 @@ async fn myinstants_instant_page_downloads() {
     assert!(std::fs::metadata(&dl.path).expect("file").len() > 1000);
     assert_eq!(dl.source_id, "myinstants");
 }
+
+#[tokio::test]
+#[ignore = "network"]
+async fn valorant_wiki_voice_lines_for_jett_and_kayo() {
+    let dirs = Dirs::new();
+    let svc = live_service(&dirs);
+    let agents = ContentService::bundled_agents();
+    for (i, id) in ["jett", "kay-o"].into_iter().enumerate() {
+        if i > 0 {
+            // Be gentle with the wiki (≤ 1 request per second).
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        }
+        let agent = agents.iter().find(|a| a.id == id).expect("bundled agent");
+        let page = svc.agent_voice_lines(agent, false).await.unwrap_or_else(|e| panic!("{id}: {e}"));
+        let lines = &page.lines;
+        let with_type = |t: &str| lines.iter().filter(|l| l.line_type.as_deref() == Some(t)).count();
+        let transcribed = lines.iter().filter(|l| l.transcript.is_some()).count();
+        eprintln!(
+            "{id}: {} lines, {transcribed} with transcripts, select {}, ultimate {}, ultimate-enemy {}, ability {}, kill {}, interactions {}",
+            lines.len(),
+            with_type("select-lock-in"),
+            with_type("ultimate"),
+            with_type("ultimate-enemy"),
+            with_type("ability-callout"),
+            with_type("kill"),
+            with_type("agent-interaction")
+        );
+        assert!(lines.len() > 300, "{id}: only {} lines", lines.len());
+        assert!(with_type("select-lock-in") > 0, "{id}: no agent-select lines");
+        assert!(with_type("ultimate") > 0, "{id}: no ultimate lines");
+        assert!(transcribed * 10 >= lines.len() * 8, "{id}: {transcribed}/{} transcribed", lines.len());
+        assert!(lines.iter().all(|l| l.audio_url.starts_with("https://static.wikia.nocookie.net/valorant/")));
+        let mut urls: Vec<&str> = lines.iter().map(|l| l.audio_url.as_str()).collect();
+        urls.sort_unstable();
+        urls.dedup();
+        assert_eq!(urls.len(), lines.len(), "{id}: every file once");
+    }
+    // One preview: the CDN serves the URL without its cache-buster as audio.
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let jett = agents.iter().find(|a| a.id == "jett").expect("jett");
+    let page = svc.agent_voice_lines(jett, false).await.expect("cached page");
+    let pick = page.lines.iter().find(|l| l.line_type.as_deref() == Some("select-lock-in")).expect("select line");
+    let bytes = svc.voice_line_audio(jett, &pick.id).await.unwrap_or_else(|e| panic!("preview {}: {e}", pick.audio_url));
+    assert!(bytes.len() > 1000, "{} bytes", bytes.len());
+}

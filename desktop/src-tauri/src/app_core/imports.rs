@@ -84,10 +84,10 @@ fn failed(input: &str, error: impl Into<String>) -> ImportResult {
 }
 
 /// A fresh scratch directory under the data dir (removed by [`ScratchDir`]'s drop).
-struct ScratchDir(PathBuf);
+pub(super) struct ScratchDir(pub(super) PathBuf);
 
 impl ScratchDir {
-    fn new(data_dir: &Path) -> std::io::Result<Self> {
+    pub(super) fn new(data_dir: &Path) -> std::io::Result<Self> {
         let dir = data_dir.join("tmp").join(uuid::Uuid::new_v4().simple().to_string());
         std::fs::create_dir_all(&dir)?;
         Ok(Self(dir))

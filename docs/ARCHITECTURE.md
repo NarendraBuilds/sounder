@@ -13,7 +13,7 @@ crates/
   sounder-platform/        Windows integration: foreground exe, MMCSS, mouse side-button hook, SendInput, LAN IPs
   sounder-engine/          Real-time audio graph and devices (cpal/WASAPI). Virtual mic output and monitor
   sounder-library/         SQLite library, import pipeline, queries and facets, collections, hotkeys, profiles, devices, packs
-  sounder-content/         Source registry, trending feed, Valorant agents, Freesound, URL import (yt-dlp), whisper
+  sounder-content/         Source registry, trending feed, Valorant agents and wiki voice lines, Freesound, URL import (yt-dlp), whisper
   sounder-server/          Deck server: TLS WebSocket, pairing, mDNS
 desktop/
   src-tauri/               Tauri 2 app that wires everything together: commands, hotkeys, profiles, spam guard, tray
@@ -60,7 +60,7 @@ There is one desktop process (Rust) and the WebView2 UI process. Audio never pas
 | Virtual mic | own driver later, VB-Cable at first | VB-Cable / VoiceMeeter / any virtual cable, auto-detected | Driver signing is out of scope for v1.0 |
 | AI voices (RVC) | v1.1 | Not implemented. `Preset.requires_gpu` and `EffectSpec` leave room for an `AiVoice` block | v1.1 |
 | TLS | n/a | rustls with the **ring** provider and an rcgen self-signed cert pinned by SHA-256 | avoids aws-lc and its cmake/NASM build requirements |
-| Valorant voice lines | valorant-api.com | Agent metadata only. `voiceLine` in that API is currently `null`, so lines come from user URL imports | Accurate as of 2026-12 |
+| Valorant voice lines | valorant-api.com | valorant-api.com gives agent metadata only (its `voiceLine` is `null`). Lines come from the Valorant Wiki `<Agent>/Quotes` pages, read through the MediaWiki parse API (`sounder-content::wiki`), cached 30 minutes, and imported on request from `static.wikia.nocookie.net/valorant/` only (`app_core::voice_lines`, ≤2 downloads at a time, cancellable, duplicates skipped by source URL) | Personal use; Sounder never hosts the audio. Accurate as of 2026-12 |
 | Hotkeys | global hotkeys + mouse buttons | tauri-plugin-global-shortcut, plus a WH_MOUSE_LL hook for Mouse4/Mouse5. Double-tap and chords are built on press/release events | |
 
 ## Threading

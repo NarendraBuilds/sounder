@@ -43,6 +43,7 @@ Control** is on, it may block unsigned apps completely. Use `tauri dev` in that 
 | 2.8 | Press **Panic** | All clips stop at once and the voice effect turns off. |
 | 2.9 | Unplug and replug the headset | The engine recovers without restarting the app (or shows a clear device error and recovers after you reselect). |
 | 2.10 | Task Manager | Sounder plus WebView2 stay under ~300 MB RAM, with low single-digit % CPU while idle with voice FX on. |
+| 2.11 | Valorant voice lines: *Explore → VALORANT agents → Jett*. Press ▶ on two lines, **Add** one, then **Add all (n)** on the *Kills* section and press **Cancel** halfway once; reopen and finish it. Open *Hush* (or the newest agent). | Jett's lines load within a few seconds, grouped by wiki section with transcripts. ▶ plays the line in the headphones and turns into ■. The first **Add** asks once for the personal-use (© Riot Games) confirmation. Added lines show **Added ✓**, the progress bar counts up two at a time, Cancel stops it, and the second run adds only what's missing. **Show N in Library** lists the clips, named after their transcript and tagged *Valorant · Jett · Duelist* plus the line type, and they play into the cable. An agent without lines shows "No voice lines … yet". With Wi-Fi off, the panel says it can't reach the Valorant Wiki and **Try again** recovers once it's back on. |
 
 ## 3. Phone deck (≈5 min)
 
