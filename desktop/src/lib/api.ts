@@ -40,6 +40,8 @@ import type {
   Settings,
   Toast,
   ToolStatus,
+  UpdateInfo,
+  UpdateProgress,
   UrlInspection,
   ValorantAgent,
   VolumeTarget,
@@ -142,6 +144,13 @@ export interface Commands {
   install_ytdlp: { args: {}; result: ToolStatus };
   /** Run whisper.cpp on the clip and store the transcript. */
   transcribe_clip: { args: { clipId: string }; result: Clip };
+
+  // ---- updates ----
+  /** Ask GitHub for a newer release; `null` when this is the latest version. */
+  check_for_update: { args: {}; result: UpdateInfo | null };
+  /** Download, verify and install the latest release, then restart. Emits `app://update`.
+   *  Only settles if the install failed (the app restarts otherwise). */
+  install_update: { args: {}; result: null };
 }
 
 export type CommandName = keyof Commands;
@@ -159,6 +168,8 @@ export interface Events {
   "app://import-progress": ImportProgress;
   /** Audio devices were added or removed (hotplug). */
   "app://devices": AudioDevices;
+  /** App update download/install progress (`install_update`). */
+  "app://update": UpdateProgress;
 }
 
 export type EventName = keyof Events;
@@ -277,4 +288,7 @@ export const api = {
   getToolStatus: () => call("get_tool_status", {}),
   installYtdlp: () => call("install_ytdlp", {}),
   transcribeClip: (clipId: string) => call("transcribe_clip", { clipId }),
+
+  checkForUpdate: () => call("check_for_update", {}),
+  installUpdate: () => call("install_update", {}),
 };

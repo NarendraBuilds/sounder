@@ -5,4 +5,8 @@ export type UiSettings = { onboardingComplete: boolean, libraryView: LibraryView
 /**
  * Manually pinned profile; `None` = auto-detect from the foreground app.
  */
-pinnedProfileId: string | null, startMinimized: boolean, closeToTray: boolean, };
+pinnedProfileId: string | null, startMinimized: boolean, closeToTray: boolean, 
+/**
+ * Look for a new release on GitHub shortly after startup.
+ */
+checkForUpdates: boolean, };

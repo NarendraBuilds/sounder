@@ -8,6 +8,7 @@ import { TopBar } from "./shell/TopBar";
 import { useApp } from "./store/app";
 import { loadInitial, subscribeAll } from "./store/events";
 import { useUi, type View } from "./store/ui";
+import { scheduleStartupUpdateCheck } from "./store/updates";
 import { DeckView } from "./views/deck/DeckView";
 import { ClipEditor } from "./views/editor/ClipEditor";
 import { ExploreView } from "./views/explore/ExploreView";
@@ -56,6 +57,8 @@ export function Shell() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // Once the main window is up (not during first-run setup), look for a new release.
+  useEffect(() => scheduleStartupUpdateCheck(), []);
   return (
     <div className="app">
       <Nav />

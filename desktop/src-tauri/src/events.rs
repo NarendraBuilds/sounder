@@ -22,9 +22,20 @@ pub const EV_IMPORT_PROGRESS: &str = "app://import-progress";
 /// Audio devices were added or removed (`AudioDevices`).
 pub const EV_DEVICES: &str = "app://devices";
 
+/// App update download/install progress (`UpdateProgress`).
+pub const EV_UPDATE: &str = "app://update";
+
 /// Every event name, for contract tests.
-pub const ALL_EVENTS: [&str; 7] =
-    [EV_STATE, EV_METERS, EV_PLAYBACK, EV_LIBRARY_CHANGED, EV_TOAST, EV_IMPORT_PROGRESS, EV_DEVICES];
+pub const ALL_EVENTS: &[&str] = &[
+    EV_STATE,
+    EV_METERS,
+    EV_PLAYBACK,
+    EV_LIBRARY_CHANGED,
+    EV_TOAST,
+    EV_IMPORT_PROGRESS,
+    EV_DEVICES,
+    EV_UPDATE,
+];
 
 /// Payload of [`EV_LIBRARY_CHANGED`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

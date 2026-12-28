@@ -253,6 +253,8 @@ pub struct UiSettings {
     pub pinned_profile_id: Option<ProfileId>,
     pub start_minimized: bool,
     pub close_to_tray: bool,
+    /// Look for a new release on GitHub shortly after startup.
+    pub check_for_updates: bool,
 }
 
 impl Default for UiSettings {
@@ -264,6 +266,7 @@ impl Default for UiSettings {
             pinned_profile_id: None,
             start_minimized: false,
             close_to_tray: true,
+            check_for_updates: true,
         }
     }
 }

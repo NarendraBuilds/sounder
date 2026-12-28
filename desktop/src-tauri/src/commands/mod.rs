@@ -14,6 +14,7 @@ pub mod library;
 pub mod playback;
 pub mod presets;
 pub mod profiles;
+pub mod updates;
 
 use std::sync::Arc;
 
@@ -113,6 +114,8 @@ command_table! {
     explore::get_tool_status,
     explore::install_ytdlp,
     explore::transcribe_clip,
+    updates::check_for_update,
+    updates::install_update,
 }
 
 /// Clamp a JS number to an integer range (`NaN` → `min`).

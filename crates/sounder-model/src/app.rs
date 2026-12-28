@@ -117,3 +117,42 @@ pub enum ToastLevel {
     Warning,
     Error,
 }
+
+/// A newer Sounder release, returned by `check_for_update`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "export-ts", ts(export))]
+pub struct UpdateInfo {
+    /// Version of the release (semver, no leading `v`).
+    pub version: String,
+    /// Version running now.
+    pub current_version: String,
+    /// Release notes (markdown), if the release has any.
+    pub notes: Option<String>,
+    /// Publish date (RFC 3339), if known.
+    pub date: Option<String>,
+}
+
+/// Progress of `install_update`, emitted as `app://update`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "export-ts", ts(export))]
+pub struct UpdateProgress {
+    pub phase: UpdatePhase,
+    /// Bytes downloaded so far.
+    #[ts(type = "number")]
+    pub downloaded: u64,
+    /// Download size in bytes, when the server reports it.
+    #[ts(type = "number | null")]
+    pub total: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "export-ts", ts(export))]
+pub enum UpdatePhase {
+    /// Downloading the signed installer.
+    Downloading,
+    /// Verified and handed to the installer; Sounder closes and restarts.
+    Installing,
+}
