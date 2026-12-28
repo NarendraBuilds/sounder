@@ -16,342 +16,327 @@
 //! * Rendered playback buffers (48 kHz mono, settings applied) are LRU-cached within
 //!   `LibrarySettings::audio_cache_mb`.
 //! * Thread-safe: `Library` is `Send + Sync`; share it as `Arc<Library>`.
+//!
+//! Listeners registered with [`Library::on_change`] are called synchronously on the thread that
+//! performed the mutation, after the transaction committed and after the database lock was
+//! released, so they may call back into the library. When several threads mutate concurrently the
+//! notifications can arrive out of order; use [`LibraryChange::version`] to order them.
 
-use std::collections::BTreeMap;
+mod audio;
+mod autotag;
+mod cache;
+mod clips;
+mod collections;
+mod db;
+mod deck;
+mod decode;
+mod devices;
+mod facets;
+mod hotkeys;
+mod ids;
+mod import;
+mod pack;
+mod presets;
+mod profiles;
+mod query;
+mod search;
+mod settings;
+mod wav;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use sounder_model::deck::{DeckClip, DeckPage};
-use sounder_model::{
-    Clip, ClipId, ClipPage, ClipPatch, ClipQuery, Collection, CollectionId, DeckSettings, DeviceId, Facet, Hotkey,
-    HotkeyId, ImportOptions, ImportResult, PairedDevice, Preset, PresetId, Profile, ProfileId, Settings, Visibility,
-};
+use parking_lot::{Mutex, RwLock};
+use rusqlite::Connection;
+use sounder_model::{ClipId, LibrarySettings};
 
+/// Errors returned by the library.
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
+    /// SQLite failure (or a corrupt row).
     #[error("database error: {0}")]
     Db(String),
+    /// File system failure.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    /// The audio could not be decoded (unsupported format/codec, corrupt data, no audio track).
     #[error("could not decode audio: {0}")]
     Decode(String),
+    /// The referenced clip/collection/preset/hotkey/profile/device does not exist.
     #[error("not found: {0}")]
     NotFound(String),
+    /// The request was rejected (validation failure, read-only built-in, limits exceeded).
     #[error("invalid: {0}")]
     Invalid(String),
 }
 
+/// Result alias used by the library.
 pub type Result<T, E = LibraryError> = std::result::Result<T, E>;
 
 /// Change notification. `version` is the library version after the change.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LibraryChange {
+    /// Library version after the change (strictly increasing, persisted across restarts).
     pub version: u64,
     /// Clips created or modified (including favorite changes).
     pub upserted: Vec<ClipId>,
+    /// Clips that were deleted.
     pub deleted: Vec<ClipId>,
     /// Collections or favorites order changed (deck pages must be rebuilt).
     pub pages_changed: bool,
+    /// Hotkeys were created, modified or deleted.
     pub hotkeys_changed: bool,
+    /// User presets were created, modified or deleted.
     pub presets_changed: bool,
+    /// Profiles (or built-in profile overrides) were created, modified or deleted.
     pub profiles_changed: bool,
 }
 
-type Listener = Box<dyn Fn(&LibraryChange) + Send + Sync>;
+type Listener = Arc<dyn Fn(&LibraryChange) + Send + Sync>;
 
+/// The clip library. Open it once per process with [`Library::open`] and share the `Arc`.
 pub struct Library {
     root: PathBuf,
-    listeners: parking_lot::RwLock<Vec<Listener>>,
+    conn: Mutex<Connection>,
+    version: AtomicU64,
+    listeners: RwLock<Vec<Listener>>,
+    cache: Mutex<cache::AudioCache>,
+    lib_settings: RwLock<LibrarySettings>,
+    starter_lock: Mutex<()>,
+}
+
+/// Accumulates what a mutation changed; turned into a [`LibraryChange`] after commit.
+#[derive(Debug, Default)]
+pub(crate) struct Change {
+    changed: bool,
+    upserted: Vec<ClipId>,
+    deleted: Vec<ClipId>,
+    pages: bool,
+    hotkeys: bool,
+    presets: bool,
+    profiles: bool,
+    /// Clips whose cached audio must be dropped once the transaction committed.
+    invalidate: Vec<ClipId>,
+    /// Clips whose rendered (settings-dependent) buffers must be dropped.
+    invalidate_rendered: Vec<ClipId>,
+    /// Files to delete once the transaction committed.
+    remove_files: Vec<PathBuf>,
+}
+
+impl Change {
+    pub(crate) fn upsert(&mut self, id: impl Into<ClipId>) {
+        self.changed = true;
+        self.upserted.push(id.into());
+    }
+
+    pub(crate) fn delete(&mut self, id: impl Into<ClipId>) {
+        self.changed = true;
+        self.deleted.push(id.into());
+    }
+
+    pub(crate) fn pages(&mut self) {
+        self.changed = true;
+        self.pages = true;
+    }
+
+    pub(crate) fn hotkeys(&mut self) {
+        self.changed = true;
+        self.hotkeys = true;
+    }
+
+    pub(crate) fn presets(&mut self) {
+        self.changed = true;
+        self.presets = true;
+    }
+
+    pub(crate) fn profiles(&mut self) {
+        self.changed = true;
+        self.profiles = true;
+    }
+
+    pub(crate) fn invalidate(&mut self, id: impl Into<ClipId>) {
+        self.invalidate.push(id.into());
+    }
+
+    pub(crate) fn invalidate_rendered(&mut self, id: impl Into<ClipId>) {
+        self.invalidate_rendered.push(id.into());
+    }
+
+    pub(crate) fn remove_file(&mut self, path: PathBuf) {
+        self.remove_files.push(path);
+    }
+
+    fn into_notice(self, version: u64) -> LibraryChange {
+        let mut deleted: Vec<ClipId> = Vec::with_capacity(self.deleted.len());
+        for id in self.deleted {
+            if !deleted.contains(&id) {
+                deleted.push(id);
+            }
+        }
+        let mut upserted: Vec<ClipId> = Vec::with_capacity(self.upserted.len());
+        for id in self.upserted {
+            if !upserted.contains(&id) && !deleted.contains(&id) {
+                upserted.push(id);
+            }
+        }
+        LibraryChange {
+            version,
+            upserted,
+            deleted,
+            pages_changed: self.pages,
+            hotkeys_changed: self.hotkeys,
+            presets_changed: self.presets,
+            profiles_changed: self.profiles,
+        }
+    }
+}
+
+/// Maps foreign errors into [`LibraryError::Db`].
+pub(crate) trait DbResultExt<T> {
+    fn db(self) -> Result<T>;
+}
+
+impl<T> DbResultExt<T> for rusqlite::Result<T> {
+    fn db(self) -> Result<T> {
+        self.map_err(|e| LibraryError::Db(e.to_string()))
+    }
 }
 
 impl Library {
     /// Open (creating/migrating if needed) the library at `root`.
     pub fn open(root: &Path) -> Result<Arc<Self>> {
-        std::fs::create_dir_all(root.join("clips"))?;
-        Ok(Arc::new(Self { root: root.to_path_buf(), listeners: Default::default() }))
+        let clips_dir = root.join("clips");
+        std::fs::create_dir_all(&clips_dir)?;
+        import::remove_stale_temp_files(&clips_dir);
+        let conn = db::open(&root.join("library.db"))?;
+        let version = db::get_meta(&conn, db::META_LIBRARY_VERSION)?
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+        let defaults = LibrarySettings::default();
+        let library = Self {
+            root: root.to_path_buf(),
+            conn: Mutex::new(conn),
+            version: AtomicU64::new(version),
+            listeners: RwLock::new(Vec::new()),
+            cache: Mutex::new(cache::AudioCache::new(cache::budget_bytes(defaults.audio_cache_mb))),
+            lib_settings: RwLock::new(defaults),
+            starter_lock: Mutex::new(()),
+        };
+        // Primes the cached library settings (cache budget, loudness target).
+        let _ = library.load_settings();
+        Ok(Arc::new(library))
     }
 
+    /// The library root directory.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    /// Directory holding the original clip files.
     pub fn clips_dir(&self) -> PathBuf {
         self.root.join("clips")
     }
 
+    /// Current library version (bumped by every committed mutation except play counts).
     pub fn version(&self) -> u64 {
-        0
+        self.version.load(Ordering::SeqCst)
     }
 
+    /// Register a change listener (see the crate docs for the calling convention).
     pub fn on_change(&self, listener: Box<dyn Fn(&LibraryChange) + Send + Sync>) {
-        self.listeners.write().push(listener);
+        self.listeners.write().push(Arc::from(listener));
     }
 
-    // ---------- settings ----------
-
-    /// Load `settings.json` (defaults for missing/corrupt files; a corrupt file is backed up).
-    pub fn load_settings(&self) -> Settings {
-        Settings::default()
+    /// Run a read-only operation on the connection.
+    pub(crate) fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let conn = self.conn.lock();
+        f(&conn)
     }
 
-    /// Atomically write `settings.json` (write temp + rename).
-    pub fn save_settings(&self, settings: &Settings) -> Result<()> {
-        let _ = settings;
-        Ok(())
+    /// Run a mutation inside one transaction. When the returned [`Change`] reports a change the
+    /// library version is bumped in the same transaction; after commit the side effects (cache
+    /// invalidation, file removal) run and listeners are notified.
+    pub(crate) fn write<T>(&self, f: impl FnOnce(&Connection) -> Result<(T, Change)>) -> Result<T> {
+        let (value, change, version) = {
+            let mut conn = self.conn.lock();
+            let tx = conn.transaction().db()?;
+            let (value, change) = f(&tx)?;
+            let mut version = None;
+            if change.changed {
+                let next = self.version.load(Ordering::SeqCst) + 1;
+                db::set_meta(&tx, db::META_LIBRARY_VERSION, &next.to_string())?;
+                tx.commit().db()?;
+                self.version.store(next, Ordering::SeqCst);
+                version = Some(next);
+            } else {
+                tx.commit().db()?;
+            }
+            (value, change, version)
+        };
+        if !change.invalidate.is_empty() || !change.invalidate_rendered.is_empty() {
+            let mut cache = self.cache.lock();
+            for id in &change.invalidate {
+                cache.invalidate_clip(id);
+            }
+            for id in &change.invalidate_rendered {
+                cache.invalidate_rendered(id);
+            }
+        }
+        for path in &change.remove_files {
+            if let Err(e) = std::fs::remove_file(path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %path.display(), error = %e, "could not remove clip file");
+            }
+        }
+        if let Some(version) = version {
+            self.notify(&change.into_notice(version));
+        }
+        Ok(value)
     }
 
-    // ---------- import ----------
-
-    /// Import one audio file: copy into `clips/`, decode, measure loudness, auto-trim silence
-    /// (as non-destructive `start_ms`/`end_ms`), compute `norm_gain_db`, auto-tag (PRD §8.3).
-    pub fn import_file(&self, path: &Path, opts: &ImportOptions) -> ImportResult {
-        let _ = opts;
-        ImportResult { input: path.display().to_string(), clip: None, error: Some("not implemented".into()), warnings: vec![] }
+    fn notify(&self, change: &LibraryChange) {
+        let listeners: Vec<Listener> = self.listeners.read().clone();
+        for listener in listeners {
+            let call = std::panic::AssertUnwindSafe(|| listener(change));
+            if std::panic::catch_unwind(call).is_err() {
+                tracing::error!(version = change.version, "library change listener panicked");
+            }
+        }
     }
 
-    /// Import from memory (`file_name_hint` gives the extension, e.g. `vine.mp3`).
-    pub fn import_bytes(&self, file_name_hint: &str, bytes: &[u8], opts: &ImportOptions) -> ImportResult {
-        let _ = (bytes, opts);
-        ImportResult { input: file_name_hint.into(), clip: None, error: Some("not implemented".into()), warnings: vec![] }
+    /// Cached copy of the library section of the settings (updated by load/save).
+    pub(crate) fn library_settings(&self) -> LibrarySettings {
+        self.lib_settings.read().clone()
+    }
+}
+
+#[cfg(test)]
+mod lib_tests {
+    use super::*;
+
+    #[test]
+    fn library_is_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Library>();
+        assert_send_sync::<Arc<Library>>();
     }
 
-    /// Import raw mono samples (starter pack, recordings); stored as 16-bit WAV.
-    pub fn import_samples(&self, name: &str, samples: &[f32], sample_rate: u32, opts: &ImportOptions) -> ImportResult {
-        let _ = (samples, sample_rate, opts);
-        ImportResult { input: name.into(), clip: None, error: Some("not implemented".into()), warnings: vec![] }
-    }
-
-    /// Install the procedural starter pack once (idempotent, keyed by `StarterSound::key`).
-    /// Returns the number of clips added.
-    pub fn install_starter_pack(&self) -> Result<usize> {
-        Ok(0)
-    }
-
-    // ---------- clips ----------
-
-    pub fn get_clip(&self, id: &str) -> Result<Option<Clip>> {
-        let _ = id;
-        Ok(None)
-    }
-
-    pub fn all_clips(&self) -> Result<Vec<Clip>> {
-        Ok(Vec::new())
-    }
-
-    /// Filtered, sorted, paginated query (facets AND, values within a facet OR, fuzzy text over
-    /// name/tags/transcript/source via nucleo) plus facet counts. `vis` is applied unless
-    /// `query.visibility` overrides it.
-    pub fn query(&self, query: &ClipQuery, vis: &Visibility) -> Result<ClipPage> {
-        let _ = (query, vis);
-        Ok(ClipPage::default())
-    }
-
-    /// Stored + derived facet values for a clip (derived: length, loudness, source, license,
-    /// contentRating, status).
-    pub fn clip_facets(&self, clip: &Clip) -> BTreeMap<Facet, Vec<String>> {
-        clip.tags.clone()
-    }
-
-    pub fn update_clip(&self, id: &str, patch: &ClipPatch) -> Result<Clip> {
-        let _ = patch;
-        Err(LibraryError::NotFound(id.into()))
-    }
-
-    /// Delete clips and their files; also removes them from collections and hotkey macros.
-    pub fn delete_clips(&self, ids: &[ClipId]) -> Result<()> {
-        let _ = ids;
-        Ok(())
-    }
-
-    pub fn set_favorite(&self, id: &str, favorite: bool) -> Result<Clip> {
-        let _ = favorite;
-        Err(LibraryError::NotFound(id.into()))
-    }
-
-    pub fn toggle_favorite(&self, id: &str) -> Result<Clip> {
-        Err(LibraryError::NotFound(id.into()))
-    }
-
-    /// Set favorite order to the given sequence (ids not listed keep their relative order after).
-    pub fn reorder_favorites(&self, ids: &[ClipId]) -> Result<()> {
-        let _ = ids;
-        Ok(())
-    }
-
-    /// Increment play count and set `last_played_at` (no version bump).
-    pub fn record_play(&self, id: &str) -> Result<()> {
-        let _ = id;
-        Ok(())
-    }
-
-    /// Rendered playback buffer (48 kHz mono, clip settings + normalization applied). Cached.
-    pub fn playback_buffer(&self, id: &str) -> Result<Arc<[f32]>> {
-        Err(LibraryError::NotFound(id.into()))
-    }
-
-    /// Mono 16-bit WAV of the rendered clip at `sample_rate`, truncated to `max_ms`.
-    pub fn render_wav(&self, id: &str, sample_rate: u32, max_ms: Option<u32>) -> Result<Vec<u8>> {
-        let _ = (sample_rate, max_ms);
-        Err(LibraryError::NotFound(id.into()))
-    }
-
-    /// Waveform peaks of the *source* (so the trim editor can show the full file).
-    pub fn waveform(&self, id: &str, buckets: usize) -> Result<Vec<f32>> {
-        let _ = buckets;
-        Err(LibraryError::NotFound(id.into()))
-    }
-
-    pub fn clip_path(&self, id: &str) -> Result<PathBuf> {
-        Err(LibraryError::NotFound(id.into()))
-    }
-
-    // ---------- collections ----------
-
-    pub fn collections(&self) -> Result<Vec<Collection>> {
-        Ok(Vec::new())
-    }
-
-    /// Create (empty `id`) or update a collection.
-    pub fn save_collection(&self, collection: &Collection) -> Result<Collection> {
-        Ok(collection.clone())
-    }
-
-    pub fn delete_collection(&self, id: &str) -> Result<()> {
-        let _ = id;
-        Ok(())
-    }
-
-    /// Append clips to a manual collection (duplicates ignored).
-    pub fn add_to_collection(&self, id: &str, clip_ids: &[ClipId]) -> Result<Collection> {
-        let _ = clip_ids;
-        Err(LibraryError::NotFound(id.into()))
-    }
-
-    pub fn remove_from_collection(&self, id: &str, clip_ids: &[ClipId]) -> Result<Collection> {
-        let _ = clip_ids;
-        Err(LibraryError::NotFound(id.into()))
-    }
-
-    /// Member clip ids in order (smart collections are evaluated with `vis`).
-    pub fn collection_clip_ids(&self, id: &CollectionId, vis: &Visibility) -> Result<Vec<ClipId>> {
-        let _ = vis;
-        Err(LibraryError::NotFound(id.clone()))
-    }
-
-    // ---------- presets ----------
-
-    /// Built-in presets (from `sounder_dsp::presets`) followed by user presets.
-    pub fn presets(&self) -> Result<Vec<Preset>> {
-        Ok(sounder_dsp::presets::builtin_presets())
-    }
-
-    pub fn get_preset(&self, id: &str) -> Result<Option<Preset>> {
-        Ok(self.presets()?.into_iter().find(|p| p.id == id))
-    }
-
-    /// Create (empty `id`) or update a user preset. Built-ins can't be modified: saving one with
-    /// `builtin = true` creates a copy.
-    pub fn save_preset(&self, preset: &Preset) -> Result<Preset> {
-        Ok(preset.clone())
-    }
-
-    pub fn delete_preset(&self, id: &PresetId) -> Result<()> {
-        let _ = id;
-        Ok(())
-    }
-
-    // ---------- hotkeys ----------
-
-    pub fn hotkeys(&self) -> Result<Vec<Hotkey>> {
-        Ok(Vec::new())
-    }
-
-    pub fn save_hotkey(&self, hotkey: &Hotkey) -> Result<Hotkey> {
-        Ok(hotkey.clone())
-    }
-
-    pub fn delete_hotkey(&self, id: &HotkeyId) -> Result<()> {
-        let _ = id;
-        Ok(())
-    }
-
-    // ---------- profiles ----------
-
-    /// Built-in profiles (from `sounder_model::builtin_profiles`, with user overrides applied)
-    /// followed by user profiles.
-    pub fn profiles(&self) -> Result<Vec<Profile>> {
-        Ok(sounder_model::builtin_profiles())
-    }
-
-    pub fn save_profile(&self, profile: &Profile) -> Result<Profile> {
-        Ok(profile.clone())
-    }
-
-    /// User profiles only; built-ins can't be deleted.
-    pub fn delete_profile(&self, id: &ProfileId) -> Result<()> {
-        let _ = id;
-        Ok(())
-    }
-
-    // ---------- paired deck devices ----------
-
-    pub fn paired_devices(&self) -> Result<Vec<PairedDevice>> {
-        Ok(Vec::new())
-    }
-
-    /// Register a device; returns it plus the bearer token (only its SHA-256 is stored).
-    pub fn add_paired_device(&self, name: &str, platform: &str) -> Result<(PairedDevice, String)> {
-        let _ = (name, platform);
-        Err(LibraryError::Invalid("not implemented".into()))
-    }
-
-    /// Constant-time token check.
-    pub fn verify_device_token(&self, id: &DeviceId, token: &str) -> Result<bool> {
-        let _ = (id, token);
-        Ok(false)
-    }
-
-    pub fn touch_device(&self, id: &DeviceId) -> Result<()> {
-        let _ = id;
-        Ok(())
-    }
-
-    pub fn remove_paired_device(&self, id: &DeviceId) -> Result<()> {
-        let _ = id;
-        Ok(())
-    }
-
-    // ---------- deck projections ----------
-
-    /// Every visible clip as the deck sees it (hotkey label from the first enabled hotkey with a
-    /// `playClip` step for the clip).
-    pub fn deck_clips(&self, vis: &Visibility) -> Result<Vec<DeckClip>> {
-        let _ = vis;
-        Ok(Vec::new())
-    }
-
-    pub fn deck_clip(&self, id: &str, vis: &Visibility) -> Result<Option<DeckClip>> {
-        let _ = (id, vis);
-        Ok(None)
-    }
-
-    /// Deck pages: Favorites (if enabled), then `on_deck` collections, then one page per Valorant
-    /// agent with clips (if enabled), then Recent (last 24 played).
-    pub fn deck_pages(&self, vis: &Visibility, deck: &DeckSettings) -> Result<Vec<DeckPage>> {
-        let _ = (vis, deck);
-        Ok(Vec::new())
-    }
-
-    // ---------- packs ----------
-
-    /// Write a `.sounderpack` (zip: `pack.json` manifest with clip metadata + original audio files).
-    pub fn export_pack(&self, ids: &[ClipId], dest: &Path) -> Result<()> {
-        let _ = (ids, dest);
-        Err(LibraryError::Invalid("not implemented".into()))
-    }
-
-    pub fn import_pack(&self, path: &Path) -> Result<Vec<ImportResult>> {
-        let _ = path;
-        Err(LibraryError::Invalid("not implemented".into()))
+    #[test]
+    fn change_notice_dedupes_and_drops_deleted_from_upserted() {
+        let mut c = Change::default();
+        c.upsert("a");
+        c.upsert("a");
+        c.upsert("b");
+        c.delete("b");
+        c.delete("b");
+        c.pages();
+        let n = c.into_notice(7);
+        assert_eq!(n.version, 7);
+        assert_eq!(n.upserted, vec!["a".to_string()]);
+        assert_eq!(n.deleted, vec!["b".to_string()]);
+        assert!(n.pages_changed);
+        assert!(!n.hotkeys_changed);
     }
 }
