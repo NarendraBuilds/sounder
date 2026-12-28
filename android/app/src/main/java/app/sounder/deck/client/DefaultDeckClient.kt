@@ -302,6 +302,11 @@ class DefaultDeckClient(
     }
 
     private fun onMessage(msg: ServerMsg) {
+        if (phase == Phase.Authenticating && (msg is ServerMsg.LibrarySnapshot || msg is ServerMsg.State)) {
+            // The server only sends library/state to authenticated sessions. Tolerate a server that goes
+            // straight from `paired` to the snapshot without a `welcome`.
+            (session as? Session.Resume)?.let { onAuthenticated(it, it.creds.serverName) }
+        }
         when (msg) {
             is ServerMsg.Paired -> onPaired(msg)
             is ServerMsg.Welcome -> onWelcome(msg)
@@ -364,6 +369,11 @@ class DefaultDeckClient(
     private fun onWelcome(msg: ServerMsg.Welcome) {
         if (phase != Phase.Authenticating) return
         val s = session as? Session.Resume ?: return // a pairing session must see `paired` first
+        onAuthenticated(s, msg.serverName)
+    }
+
+    /** `welcome` (or an implicit one): start the ping loop and remember the host that worked. */
+    private fun onAuthenticated(s: Session.Resume, serverName: String) {
         authJob?.cancel()
         phase = Phase.Connected
         failedRounds = 0
@@ -373,7 +383,7 @@ class DefaultDeckClient(
 
         val host = currentHost()
         val updated = s.creds.copy(
-            serverName = msg.serverName.ifEmpty { s.creds.serverName },
+            serverName = serverName.ifEmpty { s.creds.serverName },
             hosts = preferHost(s.creds.hosts, host),
         )
         if (updated != s.creds) {

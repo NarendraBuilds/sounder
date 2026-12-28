@@ -9,7 +9,8 @@ import kotlinx.serialization.json.Json
 /** On-disk form of one paired server; the token is sealed with a [TokenCipher]. */
 @Serializable
 data class StoredServer(
-    val serverId: String,
+    /** Defaults to "" so one damaged record is dropped by [ServerRecordCodec.parse] instead of failing the list. */
+    val serverId: String = "",
     val serverName: String = "",
     val hosts: List<String> = emptyList(),
     val port: Int = 0,
