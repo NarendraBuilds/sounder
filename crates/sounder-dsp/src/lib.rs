@@ -32,10 +32,14 @@ pub use gate::MicGate;
 pub use limiter::Limiter;
 pub use noise::NoiseSuppressor;
 
+/// Errors from building DSP objects (processing itself never fails).
 #[derive(Debug, thiserror::Error)]
 pub enum DspError {
+    /// A parameter is non-finite or outside its documented range; the message names the effect,
+    /// the parameter, the value and the accepted range.
     #[error("invalid effect parameter: {0}")]
     InvalidParam(String),
+    /// A configuration this crate cannot handle (e.g. a zero sample rate).
     #[error("unsupported: {0}")]
     Unsupported(String),
 }

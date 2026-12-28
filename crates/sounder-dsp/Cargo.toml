@@ -10,7 +10,7 @@ sounder-model = { path = "../sounder-model" }
 thiserror = "2.0.27"
 rustfft = "6.4.1"
 realfft = "3.5.1"
-nnnoiseless = "0.5.2"
+nnnoiseless = { version = "0.5.2", default-features = false }
 ebur128 = "0.1.11"
 rubato = "5.2.0"
 
