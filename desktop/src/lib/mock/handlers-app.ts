@@ -179,6 +179,8 @@ export function appHandlers(s: MockState): HandlerGroup<AppCommands> {
         s.emitState();
       }
       for (const prof of s.profiles) if (prof.presetId === presetId) prof.presetId = null;
+      // Like the core: a preset (and profile) change is a library change.
+      s.bumpLibrary();
       return null;
     },
 
@@ -195,12 +197,15 @@ export function appHandlers(s: MockState): HandlerGroup<AppCommands> {
       if (!name) throw new Error("Give the profile a name");
       const exeNames = [...new Set(profile.exeNames.map((e) => e.trim()).filter(Boolean))];
       if (exeNames.some((e) => !/\.exe$/i.test(e))) throw new Error("Executable names must end in .exe");
+      const presetId = profile.presetId?.trim() || null;
+      if (presetId && !s.presets.some((p) => p.id === presetId)) throw new Error(`unknown preset ${presetId}`);
       await s.sleep(50);
       const existing = s.profiles.find((p) => p.id === profile.id);
       const saved: Profile = {
         ...structuredClone(profile),
         name,
         exeNames,
+        presetId,
         id: existing ? profile.id : `pr_${slugify(name).replace(/-/g, "_") || "custom"}_${s.newId("x").slice(2, 6)}`,
         builtin: existing?.builtin ?? false,
       };

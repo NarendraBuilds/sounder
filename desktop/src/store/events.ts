@@ -50,11 +50,14 @@ export function applyAppState(next: AppState): void {
   useApp.getState().setState(next);
 }
 
-/** Re-fetch everything that `app://library-changed` may have touched. */
+/**
+ * Re-fetch everything that `app://library-changed` may have touched (presets and profiles too:
+ * deleting a preset clears it from profiles and hotkeys).
+ */
 export async function onLibraryChanged(): Promise<void> {
   const lib = useLibrary.getState();
   const data = useData.getState();
-  await Promise.all([lib.refresh(), lib.loadTaxonomy(), data.loadCollections(), data.loadHotkeys()]);
+  await Promise.all([lib.refresh(), lib.loadTaxonomy(), data.loadCollections(), data.loadHotkeys(), data.loadPresets(), data.loadProfiles()]);
 }
 
 /** Subscribe to all events (and the state-transition watcher). Resolves with an unsubscribe function. */

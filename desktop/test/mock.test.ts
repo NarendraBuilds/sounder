@@ -5,6 +5,8 @@ import { createMockBackend, type MockBackend } from "../src/lib/mock";
 import { BUILTIN_PRESET_IDS } from "../src/lib/mock/presets";
 import { PAIR_ALPHABET } from "../src/lib/mock/handlers-deck";
 import { defaultImportOptions } from "../src/lib/defaults";
+import { addClip, MAX_QUERY_LIMIT } from "../src/lib/mock/handlers-library";
+import { creditsQuery } from "../src/views/explore/Credits";
 
 let mock: MockBackend;
 
@@ -169,6 +171,16 @@ describe("mock library mutations", () => {
     await expect(mock.invoke("update_clip", { clipId: clip.id, patch: { name: null, settings: { ...clip.settings, volumeDb: 40 }, contentRating: null, loudnessProfile: null, misleading: null, transcript: null, tags: null, provenance: null } })).rejects.toContain("Volume");
   });
 
+  test("query_clips clamps explicit limits like the core; null is unpaged", async () => {
+    make();
+    for (let i = 0; i < 520; i++) addClip(mock.state, { name: `Credit ${i}`, durationMs: 500, tags: {}, provenance: { sourceId: "freesound", sourceUrl: null, license: "ccBy", attribution: `by ${i}`, importedAt: 0 } });
+    const attributed = mock.state.clips.filter((c) => c.provenance?.license === "ccBy" || c.provenance?.license === "ccByNc").length;
+    expect(attributed).toBeGreaterThan(MAX_QUERY_LIMIT);
+    const all = { ...creditsQuery(), limit: 1000 };
+    expect((await mock.invoke("query_clips", { query: all })).clips.length).toBe(MAX_QUERY_LIMIT);
+    expect((await mock.invoke("query_clips", { query: creditsQuery() })).clips.length).toBe(attributed);
+  });
+
   test("favorites toggle + reorder", async () => {
     make();
     const clip = await clipByName("Mario Coin");
@@ -248,6 +260,25 @@ describe("mock playback", () => {
     const spike = await clipByName("Spike Beeping (fake)");
     const out = await mock.invoke("play_clip", { clipId: spike.id });
     expect(out.type).toBe("blocked");
+  });
+
+  test("plays tell the UI once per coalescing window without bumping the version", async () => {
+    make();
+    const st = await mock.invoke("get_app_state", {});
+    await mock.invoke("update_settings", { settings: { ...st.settings, playback: { ...st.settings.playback, spamGuard: { ...st.settings.playback.spamGuard, enabled: false } } } });
+    const versions: number[] = [];
+    await mock.listen("app://library-changed", (p) => versions.push(p.version));
+    const before = mock.state.libraryVersion;
+    await mock.invoke("play_clip", { clipId: (await clipByName("Vine Boom")).id });
+    await mock.invoke("play_clip", { clipId: (await clipByName("Bruh")).id });
+    await mock.invoke("preview_clip", { clipId: (await clipByName("Airhorn")).id });
+    expect(versions).toEqual([]);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(versions).toEqual([before]);
+    expect(mock.state.libraryVersion).toBe(before);
+    // Recents reflect the plays when the UI refetches.
+    const recent = await query({ sort: "recentlyPlayed", limit: 2 });
+    expect(recent.clips.map((c) => c.name).sort()).toEqual(["Bruh", "Vine Boom"]);
   });
 
   test("panic stops everything and disables FX", async () => {
@@ -363,5 +394,22 @@ describe("mock settings & presets", () => {
     await mock.invoke("delete_preset", { presetId: copy.id });
     expect(await mock.invoke("audition_chain", { chain: robot.chain })).toBeGreaterThanOrEqual(0);
     await expect(mock.invoke("audition_chain", { chain: { ...robot.chain, wet: 3 } })).rejects.toContain("Wet");
+  });
+
+  test("deleting a preset clears it from profiles and reports a library change", async () => {
+    make();
+    const robot = (await mock.invoke("list_presets", {})).find((p) => p.builtin)!;
+    const copy = await mock.invoke("save_preset", { preset: robot });
+    const base = (await mock.invoke("list_profiles", {})).find((p) => p.id === "pr_default")!;
+    const profile = await mock.invoke("save_profile", { profile: { ...base, id: "", name: "Uses copy", builtin: false, presetId: copy.id } });
+    expect(profile.presetId).toBe(copy.id);
+    const versions: number[] = [];
+    await mock.listen("app://library-changed", (p) => versions.push(p.version));
+    await mock.invoke("delete_preset", { presetId: copy.id });
+    await Promise.resolve();
+    expect(versions.length).toBe(1);
+    expect((await mock.invoke("list_profiles", {})).find((p) => p.id === profile.id)?.presetId).toBeNull();
+    // Saving the stale profile back (an editor opened before the delete) is rejected, like the core.
+    await expect(mock.invoke("save_profile", { profile })).rejects.toContain("unknown preset");
   });
 });

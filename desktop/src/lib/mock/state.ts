@@ -54,6 +54,9 @@ export type ResolvedOptions = Required<Omit<MockOptions, "onboardingComplete">> 
 
 const STORAGE_KEY = "sounder.mock.settings.v1";
 
+/** Coalescing window for the "clips were played" library notification (the core's `PLAYS_COALESCE`). */
+export const PLAYS_COALESCE_MS = 500;
+
 /** One sounding clip. */
 export interface Voice {
   voiceId: number;
@@ -93,6 +96,7 @@ export class MockState {
   readonly calls: { cmd: string; args: unknown }[] = [];
   private listeners = new Map<EventName, Set<Listener>>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
+  private playsTimer: ReturnType<typeof setTimeout> | null = null;
   private intervals = new Set<ReturnType<typeof setInterval>>();
   private idCounter = 1000;
 
@@ -217,6 +221,18 @@ export class MockState {
   bumpLibrary(): void {
     this.libraryVersion += 1;
     this.emit("app://library-changed", { version: this.libraryVersion });
+  }
+
+  /**
+   * A clip was played. Like the core, plays bump no version but tell the UI once per
+   * {@link PLAYS_COALESCE_MS} window, so recents and play counts are refetched.
+   */
+  notePlay(): void {
+    if (this.playsTimer != null) return;
+    this.playsTimer = this.setTimeout(() => {
+      this.playsTimer = null;
+      this.emit("app://library-changed", { version: this.libraryVersion });
+    }, PLAYS_COALESCE_MS * this.opts.delayScale);
   }
 
   setTimeout(fn: () => void, ms: number): ReturnType<typeof setTimeout> {

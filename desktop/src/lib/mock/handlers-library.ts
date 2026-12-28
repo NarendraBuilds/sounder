@@ -12,6 +12,9 @@ import { hashString, prng } from "./seed";
 import type { MockState } from "./state";
 import type { HandlerGroup } from "./types";
 
+/** Largest page `query_clips` returns for an explicit limit (the core's `MAX_QUERY_LIMIT`). */
+export const MAX_QUERY_LIMIT = 500;
+
 const SUPPORTED_EXT = new Set(["wav", "mp3", "ogg", "flac", "m4a", "aac", "webm"]);
 const COLORS = ["#5b6cff", "#8b5cf6", "#ec4899", "#f59e0b", "#22c55e", "#06b6d4", "#ef4444", "#14b8a6"];
 
@@ -141,7 +144,9 @@ export function libraryHandlers(s: MockState): HandlerGroup<LibraryCommands> {
     get_taxonomy: () => s.taxonomy(),
 
     query_clips: ({ query }) => {
-      const page = runQuery(query, {
+      // Like the core (`MAX_QUERY_LIMIT`): explicit limits are clamped, `null` is unpaged.
+      const limit = query.limit == null ? null : Math.min(query.limit, MAX_QUERY_LIMIT);
+      const page = runQuery({ ...query, limit }, {
         clips: s.clips,
         collections: s.collections,
         taxonomy: s.taxonomy(),
