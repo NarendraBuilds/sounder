@@ -77,7 +77,8 @@ fn hotkey(id: &str, accelerator: &str) -> Hotkey {
         enabled: true,
         profile_id: None,
         trigger: Trigger::Shortcut { accelerator: accelerator.into() },
-        steps: vec![MacroStep::PlayClip { clip_id: "c_1".into() }],
+        // The library rejects macros that reference clips it doesn't have, so use a clip-free step.
+        steps: vec![MacroStep::StopAll],
     }
 }
 
@@ -515,7 +516,6 @@ fn write_tone(path: &std::path::Path) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs sounder-library"]
 async fn imported_clips_can_be_queried_favorited_and_deleted() {
     let f = fixture();
     let wav = f._dir.path().join("tone.wav");
@@ -535,7 +535,6 @@ async fn imported_clips_can_be_queried_favorited_and_deleted() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs sounder-library"]
 async fn library_changes_are_forwarded_from_the_library() {
     let f = fixture();
     f.core.start_background();

@@ -41,7 +41,7 @@ pub enum SortOrder {
 }
 
 /// Which hidden-by-default content is visible (PRD §11.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[cfg_attr(feature = "export-ts", ts(export))]
 pub struct Visibility {
@@ -49,12 +49,6 @@ pub struct Visibility {
     pub show_ear_rape: bool,
     /// Hide `misleading` clips (on for competitive game profiles).
     pub hide_misleading: bool,
-}
-
-impl Default for Visibility {
-    fn default() -> Self {
-        Self { show_explicit: false, show_ear_rape: false, hide_misleading: false }
-    }
 }
 
 /// A user collection; becomes a page on the Android deck when `on_deck` is set (PRD FR-4.3, FR-4.6).

@@ -298,7 +298,11 @@ impl AppCore {
             server.disconnect_device(device_id, true);
         }
         let id = device_id.to_string();
-        self.run_blocking(move |core| core.library.remove_paired_device(&id)).await??;
+        // Idempotent: revoking a device that is already gone (double click, two windows) is not an error.
+        match self.run_blocking(move |core| core.library.remove_paired_device(&id)).await? {
+            Ok(()) | Err(sounder_library::LibraryError::NotFound(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
         self.deck.statuses.lock().remove(device_id);
         self.deck_reconcile().await;
         Ok(())

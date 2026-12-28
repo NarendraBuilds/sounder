@@ -293,7 +293,8 @@ fn looped_voice_repeats_until_stopped() {
     assert!((mean(&virt) - 0.3).abs() < 0.005);
     assert!(!stopped(&events(&mut ch), 1));
     g.stop_voice(1);
-    let (virt, _) = run(&mut g, &[0.0; N], 2);
+    // 10 ms stop fade + the limiter's 1.5 ms lookahead spill into the second block; the third is silent.
+    let (virt, _) = run(&mut g, &[0.0; N], 3);
     assert!(peak(&virt) < 1e-6);
     assert!(stopped(&events(&mut ch), 1));
     assert_eq!(g.voice_count(), 0);
@@ -341,7 +342,8 @@ fn stop_all_clears_voices_and_queue() {
     g.play(voice(3, dc(48_000, 0.1), OverlapPolicy::Queue, Route::Mixed));
     step(&mut g, &[0.0; N]);
     g.stop_all();
-    let (virt, _) = run(&mut g, &[0.0; N], 2);
+    // Stop fade + limiter lookahead end inside the second block; the third is silent.
+    let (virt, _) = run(&mut g, &[0.0; N], 3);
     let evs = events(&mut ch);
     assert!(stopped(&evs, 1) && stopped(&evs, 2) && stopped(&evs, 3));
     assert_eq!(g.voice_count(), 0);
@@ -574,7 +576,6 @@ fn empty_clip_stops_immediately() {
 }
 
 #[test]
-#[ignore = "needs sounder-dsp"]
 fn voice_activity_gate_follows_level() {
     let (mut g, _ch) = graph_with(GraphSettings { gate_mode: GateMode::VoiceActivity, vad_threshold_db: -40.0, ..test_settings() });
     let (virt, _) = run(&mut g, &sine(N, 0.001), 50);
@@ -584,7 +585,6 @@ fn voice_activity_gate_follows_level() {
 }
 
 #[test]
-#[ignore = "needs sounder-dsp"]
 fn noise_suppression_reduces_noise() {
     let (mut g, _ch) = graph_with(GraphSettings { noise_suppression: true, ..test_settings() });
     let mut seed = 12345u32;
@@ -603,7 +603,6 @@ fn noise_suppression_reduces_noise() {
 }
 
 #[test]
-#[ignore = "needs sounder-dsp"]
 fn limiter_reports_gain_reduction() {
     let (mut g, _ch) = graph();
     g.play(mixed(1, dc(48_000, 0.9)));

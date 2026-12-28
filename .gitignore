@@ -1,8 +1,6 @@
 # Rust
 /target/
 **/target/
-# Cargo.lock is committed after integration; ignored while parallel branches are in flight
-Cargo.lock
 # JS
 node_modules/
 desktop/dist/

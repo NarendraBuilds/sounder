@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::health::StreamHealth;
-use crate::core::CoreCell;
+use crate::core::{CoreCell, EngineCore};
 use crate::resampler::{ArrivalClock, DriftResampler};
 
 /// Capture side handed to the master once the input stream is open.
@@ -81,6 +81,8 @@ pub(crate) struct BlockSource {
     mon: Vec<f32>,
     pos: usize,
     role: Role,
+    /// Whether this driver's audio thread has run [`EngineCore::prime_thread`].
+    primed: bool,
 }
 
 impl BlockSource {
@@ -101,6 +103,7 @@ impl BlockSource {
             mon: vec![0.0; block],
             pos: block,
             role,
+            primed: false,
         };
         (src, AttachPort { tx, returned: ret_rx })
     }
@@ -131,6 +134,11 @@ impl BlockSource {
                 }
             }
             None => self.mic.fill(0.0),
+        }
+        if !self.primed {
+            // The source lives on its driver's audio thread; per-thread DSP caches are allocated
+            // here once instead of on the first block that needs them (the next stream re-primes).
+            self.primed = self.core.try_with(EngineCore::prime_thread).is_some();
         }
         let (mic, virt, mon) = (&self.mic, &mut self.virt, &mut self.mon);
         if self.core.try_with(|core| core.process(mic, virt, mon)).is_none() {

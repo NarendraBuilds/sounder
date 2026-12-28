@@ -1,6 +1,5 @@
 //! Behaviour that depends on the real `sounder-dsp` analysis (LUFS, silence detection,
-//! resampling, starter pack, preset chains). The stub crate returns placeholders, so these tests
-//! are ignored until it is implemented.
+//! resampling, starter pack, preset chains).
 
 mod common;
 
@@ -8,7 +7,6 @@ use common::*;
 use sounder_model::{ImportOptions, LoudnessProfile, Settings};
 
 #[test]
-#[ignore = "needs sounder-dsp"]
 fn loudness_is_measured_and_normalized_toward_the_target() {
     let t = open();
     let quiet = expect_clip(t.import_samples("quiet", &sine(440.0, 3000, 48_000, 0.02), 48_000, &plain_opts("quiet")));
@@ -30,7 +28,6 @@ fn loudness_is_measured_and_normalized_toward_the_target() {
 }
 
 #[test]
-#[ignore = "needs sounder-dsp"]
 fn leading_and_trailing_silence_is_trimmed() {
     let t = open();
     let mut samples = vec![0.0f32; 24_000];
@@ -48,7 +45,6 @@ fn leading_and_trailing_silence_is_trimmed() {
 }
 
 #[test]
-#[ignore = "needs sounder-dsp"]
 fn sources_are_resampled_to_the_engine_rate() {
     let t = open();
     let clip = expect_clip(t.import_samples("cd", &sine(440.0, 1000, 44_100, 0.4), 44_100, &plain_opts("cd")));
@@ -60,7 +56,6 @@ fn sources_are_resampled_to_the_engine_rate() {
 }
 
 #[test]
-#[ignore = "needs sounder-dsp"]
 fn starter_pack_installs_clips() {
     let t = open();
     let n = t.install_starter_pack().unwrap();
@@ -72,7 +67,6 @@ fn starter_pack_installs_clips() {
 }
 
 #[test]
-#[ignore = "needs sounder-dsp"]
 fn builtin_presets_have_effect_chains() {
     let t = open();
     let presets = t.presets().unwrap();

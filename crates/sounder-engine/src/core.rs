@@ -73,6 +73,11 @@ impl EngineCore {
         self.graph.process_block(mic, virtual_out, monitor_out);
     }
 
+    /// See [`AudioGraph::prime_thread`].
+    pub(crate) fn prime_thread(&mut self) {
+        self.graph.prime_thread();
+    }
+
     /// Direct graph access (control thread, only while no driver runs).
     pub(crate) fn graph_mut(&mut self) -> &mut AudioGraph {
         &mut self.graph

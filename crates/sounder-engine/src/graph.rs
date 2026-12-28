@@ -441,6 +441,12 @@ impl AudioGraph {
         }
     }
 
+    /// Allocate per-thread DSP state (nnnoiseless' FFT cache) on the calling thread. Call once
+    /// from each audio thread before steady-state processing; it does not change the output.
+    pub fn prime_thread(&mut self) {
+        self.ns.prime_thread();
+    }
+
     /// Process one call's worth of audio. `virtual_out` and `monitor_out` are fully written
     /// (their lengths may differ; the graph runs for the longer one). A shorter `mic_in` is
     /// padded with silence. Long calls are processed in `block_size` chunks.

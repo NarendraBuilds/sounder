@@ -1,5 +1,6 @@
 /** Metadata and helpers for macro steps (`MacroStep`) in the hotkey editor. */
 import type { Hotkey, MacroStep, Trigger } from "../bindings";
+import { FAVORITES_PAGE_ID } from "./deckPages";
 
 /** Discriminant of a macro step. */
 export type MacroStepType = MacroStep["type"];
@@ -65,7 +66,7 @@ export function defaultStep(
     case "wait":
       return { type, ms: 250 };
     case "switchDeckPage":
-      return { type, pageId: fallback.pageId ?? "favorites" };
+      return { type, pageId: fallback.pageId ?? FAVORITES_PAGE_ID };
   }
 }
 

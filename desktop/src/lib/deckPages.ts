@@ -1,8 +1,8 @@
 /**
  * Deck page ids as used by `MacroStep::SwitchDeckPage` and `Profile.deck_page_id`.
  *
- * Convention (UI side; must match the deck server's page list): `"favorites"`, `"recent"`,
- * a collection's own id for on-deck collections, and `"agent:<agentId>"` for agent pages.
+ * Must match the page list the library builds for the deck (`crates/sounder-library/src/deck.rs`):
+ * `"fav"`, `"recent"`, `"col:<collectionId>"` for on-deck collections and `"agent:<agentId>"`.
  */
 import type { Collection, ValorantAgent } from "../bindings";
 
@@ -13,9 +13,14 @@ export interface DeckPageOption {
 }
 
 /** Deck page id of the favorites page. */
-export const FAVORITES_PAGE_ID = "favorites";
+export const FAVORITES_PAGE_ID = "fav";
 /** Deck page id of the recently played page. */
 export const RECENT_PAGE_ID = "recent";
+
+/** Page id of an on-deck collection. */
+export function collectionPageId(collectionId: string): string {
+  return `col:${collectionId}`;
+}
 
 /** Page id of an agent page. */
 export function agentPageId(agentId: string): string {
@@ -27,7 +32,7 @@ export function deckPageOptions(collections: readonly Collection[], agents: read
   const out: DeckPageOption[] = [];
   if (opts.favoritesPage) out.push({ id: FAVORITES_PAGE_ID, label: "⭐ Favorites" });
   out.push({ id: RECENT_PAGE_ID, label: "🕘 Recently played" });
-  for (const c of collections) if (c.onDeck) out.push({ id: c.id, label: `${c.emoji} ${c.name}` });
+  for (const c of collections) if (c.onDeck) out.push({ id: collectionPageId(c.id), label: `${c.emoji} ${c.name}` });
   if (opts.agentPages) for (const a of agents) out.push({ id: agentPageId(a.id), label: `Agent: ${a.name}` });
   return out;
 }
