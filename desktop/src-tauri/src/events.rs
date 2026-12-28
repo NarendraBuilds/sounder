@@ -19,9 +19,12 @@ pub const EV_LIBRARY_CHANGED: &str = "app://library-changed";
 pub const EV_TOAST: &str = "app://toast";
 /// Import pipeline progress (`ImportProgress`).
 pub const EV_IMPORT_PROGRESS: &str = "app://import-progress";
+/// Audio devices were added or removed (`AudioDevices`).
+pub const EV_DEVICES: &str = "app://devices";
 
 /// Every event name, for contract tests.
-pub const ALL_EVENTS: [&str; 6] = [EV_STATE, EV_METERS, EV_PLAYBACK, EV_LIBRARY_CHANGED, EV_TOAST, EV_IMPORT_PROGRESS];
+pub const ALL_EVENTS: [&str; 7] =
+    [EV_STATE, EV_METERS, EV_PLAYBACK, EV_LIBRARY_CHANGED, EV_TOAST, EV_IMPORT_PROGRESS, EV_DEVICES];
 
 /// Payload of [`EV_LIBRARY_CHANGED`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -53,7 +53,7 @@ export function NowPlaying() {
   const list = Object.values(voices).sort((a, b) => a.voiceId - b.voiceId);
   const saveVolume = useDebouncedCallback((db: number) => void setVolume("soundboard", db), 150);
 
-  const ids = [...list.map((v) => v.clipId), ...queued].join("|");
+  const ids = [...list, ...queued].map((v) => v.clipId).join("|");
   useEffect(() => {
     if (ids) ensure(ids.split("|"));
   }, [ids, ensure]);

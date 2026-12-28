@@ -19,6 +19,8 @@ pub(crate) struct FxSlot {
     /// The chain is currently being run (engaged, or still fading out).
     active: bool,
     enabled: bool,
+    /// The preset editor is auditioning a chain: run it even while `enabled` is off.
+    audition: bool,
     ab_bypass: bool,
     mix: Ramp,
     sample_rate: u32,
@@ -36,6 +38,7 @@ impl FxSlot {
             swap: Ramp::new(1.0),
             active: false,
             enabled: true,
+            audition: false,
             ab_bypass: false,
             mix: Ramp::new(0.0),
             sample_rate,
@@ -53,18 +56,27 @@ impl FxSlot {
         self.enabled
     }
 
+    pub(crate) fn set_audition(&mut self, on: bool) {
+        self.audition = on;
+    }
+
+    pub(crate) fn auditioning(&self) -> bool {
+        self.audition
+    }
+
     pub(crate) fn set_ab_bypass(&mut self, held: bool) {
         self.ab_bypass = held;
     }
 
-    /// Panic: disable FX with a very short fade.
+    /// Panic: disable FX (and end an audition) with a very short fade.
     pub(crate) fn panic(&mut self) {
         self.enabled = false;
+        self.audition = false;
         self.mix.set(0.0, self.panic_xfade);
     }
 
     fn engaged(&self) -> bool {
-        self.enabled && !self.ab_bypass
+        (self.enabled || self.audition) && !self.ab_bypass
     }
 
     /// Latency the slot currently adds to the voice, in samples.

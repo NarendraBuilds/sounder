@@ -18,7 +18,7 @@ use tokio::runtime::Handle;
 
 use super::{AppCore, CoreError, CoreParts, DeckBridge, Holds, EARLY_RELEASE_TTL};
 use crate::events::tests::RecordingSink;
-use crate::events::{EV_IMPORT_PROGRESS, EV_LIBRARY_CHANGED, EV_STATE};
+use crate::events::{EV_DEVICES, EV_IMPORT_PROGRESS, EV_LIBRARY_CHANGED, EV_STATE};
 use crate::hotkeys::registrar::Registrar;
 use crate::hotkeys::registrar::tests::FakeBackend;
 use crate::hotkeys::{HotkeyHandler, HotkeyInput, HotkeyService, accel};
@@ -146,6 +146,16 @@ async fn starting_without_audio_devices_reports_the_error() {
     if !status.running {
         assert!(status.last_error.is_some());
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn device_changes_push_the_new_device_list() {
+    let f = fixture();
+    f.core.on_devices_changed();
+    let pushed = f.sink.named(EV_DEVICES);
+    assert_eq!(pushed.len(), 1, "{pushed:?}");
+    assert!(pushed[0]["inputs"].is_array() && pushed[0]["outputs"].is_array(), "{:?}", pushed[0]);
+    assert!(pushed[0]["virtualCableInstalled"].is_boolean(), "{:?}", pushed[0]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

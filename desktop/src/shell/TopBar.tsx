@@ -142,7 +142,7 @@ export function TopBar() {
           type="button"
           className="btn btn-danger"
           onClick={() => void panic()}
-          title={hotkeys?.panic ? `Panic: stop everything and bypass FX (${formatAccelerator(hotkeys.panic)})` : "Panic: stop everything and bypass FX"}
+          title={hotkeys?.panic ? `Panic: stop everything, bypass voice FX and silence clips until you play another one (${formatAccelerator(hotkeys.panic)})` : "Panic: stop everything, bypass voice FX and silence clips until you play another one"}
         >
           <Icon name="panic" /> Panic
         </button>

@@ -65,6 +65,13 @@ export interface Voice {
   preview: boolean;
 }
 
+/** A clip voice waiting for the soundboard to go quiet (overlap policy `queue`). */
+export interface QueuedVoice {
+  voiceId: number;
+  clipId: string;
+  durMs: number;
+}
+
 type Listener = (payload: never) => void;
 
 /** Mutable mock core state shared by all handler groups, plus timers, events and persistence. */
@@ -86,7 +93,7 @@ export class MockState {
   abBypass = false;
   auditionChain: ChainSpec | null = null;
   voices = new Map<number, Voice>();
-  queue: string[] = [];
+  queue: QueuedVoice[] = [];
   starts: number[] = [];
   nextVoiceId = 1;
   xruns = 0;

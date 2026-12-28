@@ -103,7 +103,7 @@
     <string name="deck_gate_open">Mic gate open</string>
     <string name="deck_stop_all">Stop all</string>
     <string name="deck_panic">PANIC</string>
-    <string name="deck_panic_description">Panic: stop everything and bypass voice FX</string>
+    <string name="deck_panic_description">Panic: stop everything, bypass voice FX and silence clips until you play another one</string>
     <string name="deck_browse">Browse</string>
     <string name="deck_page_empty">No clips on this page yet.</string>
     <string name="deck_loading">Waiting for the library…</string>

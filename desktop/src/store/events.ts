@@ -68,6 +68,7 @@ export async function subscribeAll(): Promise<() => void> {
     on("app://library-changed", () => void onLibraryChanged()),
     on("app://toast", (t) => void useToasts.getState().push(t.level, t.message)),
     on("app://import-progress", (p) => useImports.getState().set(p)),
+    on("app://devices", (devices) => useApp.setState({ devices })),
   ]);
   return () => {
     unwatch();

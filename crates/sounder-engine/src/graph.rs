@@ -4,7 +4,7 @@
 //! mic ─► mic gain ─► noise suppression ─► gate (PTT / always / VAD) ─► mute ─┐
 //!                                       clips with apply_voice_fx ─► (+) ◄──┘
 //!                                                                     │
-//!                                       voice chain (FX on, A/B not held) ─► voice volume ─► ducking ─┐
+//!                                       voice chain (FX on or auditioning, A/B not held) ─► voice volume ─► ducking ─┐
 //! clips (Mixed) ─► soundboard volume ──────────────────────────────────────────────────────────── (+) ─► limiter ─► virtual mic
 //!
 //! monitor = previews (MonitorOnly) + clips (monitor_clips) + processed voice (monitor_voice)
@@ -31,6 +31,8 @@ use std::time::Instant;
 use sounder_dsp::util::{db_to_gain, sanitize};
 use sounder_dsp::{Limiter, MicGate, NoiseSuppressor, VoiceChain};
 use sounder_model::{AudioSettings, GateMode, Meters, deck::VolumeTarget};
+
+use crate::Route;
 
 pub use meters::{METER_FLOOR_DB, MeterBank};
 pub use outbox::{Garbage, GraphEvent};
@@ -354,6 +356,18 @@ impl AudioGraph {
         self.fx.set_enabled(enabled);
     }
 
+    /// Preset-editor audition: while on, the chain runs even with FX off, so edits are audible
+    /// (crossfaded). It does not change [`AudioGraph::fx_enabled`]; turning it off returns the
+    /// voice to the FX setting. Panic ends it.
+    pub fn set_fx_audition(&mut self, on: bool) {
+        self.fx.set_audition(on);
+    }
+
+    /// An audition is engaging the chain (see [`AudioGraph::set_fx_audition`]).
+    pub fn fx_auditioning(&self) -> bool {
+        self.fx.auditioning()
+    }
+
     /// Sounder push-to-talk key state.
     pub fn set_ptt(&mut self, held: bool) {
         self.gate.set_ptt(held);
@@ -395,8 +409,13 @@ impl AudioGraph {
         self.pool.set_max_polyphony(voices);
     }
 
-    /// Start (or queue) a voice.
+    /// Start (or queue) a voice. A `Mixed` play lifts a panic soundboard mute (back to the
+    /// configured soundboard volume): it is the user's next deliberate clip and must be heard.
     pub fn play(&mut self, start: VoiceStart) {
+        if self.sb_muted && start.route == Route::Mixed {
+            self.sb_muted = false;
+            self.sb_gain.set(volume_gain(self.settings.soundboard_volume_db), self.ramp);
+        }
         self.pool.play(start, &mut self.outbox);
     }
 
@@ -411,8 +430,11 @@ impl AudioGraph {
     }
 
     /// Panic (PRD FR-5.6): stop every voice with a very short fade, clear the queue, disable
-    /// voice FX and mute the soundboard bus. FX stay off until `set_fx_enabled(true)`; the
-    /// soundboard stays muted until the next soundboard `set_volume` or `apply_settings`.
+    /// voice FX (ending an audition) and mute the soundboard bus. FX stay off until
+    /// `set_fx_enabled(true)`; the soundboard stays muted until the next `Mixed` [`play`],
+    /// soundboard `set_volume` or `apply_settings`.
+    ///
+    /// [`play`]: AudioGraph::play
     pub fn panic(&mut self) {
         self.pool.stop_all(true, &mut self.outbox);
         self.fx.panic();

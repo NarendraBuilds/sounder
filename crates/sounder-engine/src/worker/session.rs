@@ -19,7 +19,8 @@ use crate::resampler::DriftResampler;
 const STALL_AFTER: Duration = Duration::from_secs(2);
 /// Running this long without trouble resets the backoff.
 const HEALTHY_AFTER: Duration = Duration::from_secs(5);
-/// Consecutive failed opens before waiting for a device change.
+/// Consecutive failed opens before slowing down to [`PARKED_RETRY`] (a device change retries
+/// at once).
 const MAX_OPEN_ATTEMPTS: u32 = 5;
 /// Retry delays after the 1st, 2nd, … failure.
 const BACKOFF: [Duration; 5] = [
@@ -31,6 +32,11 @@ const BACKOFF: [Duration; 5] = [
 ];
 /// Retry delay once [`BACKOFF`] is exhausted.
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
+/// Retry period of a parked stream. A device held in exclusive mode by another app stays in
+/// the device list, so waiting for a list change alone would never retry it.
+const PARKED_RETRY: Duration = Duration::from_secs(30);
+/// Open error for a selected device that is not enumerated (any more).
+const E_NOT_FOUND: &str = "device not found";
 /// Device list polling period (hot-plug detection).
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -110,7 +116,7 @@ struct Retry {
 
 impl Retry {
     fn due(&self, now: Instant) -> bool {
-        !self.parked && self.next_at.is_some_and(|t| now >= t)
+        self.next_at.is_some_and(|t| now >= t)
     }
 
     fn open_failed(&mut self, now: Instant) {
@@ -118,7 +124,7 @@ impl Retry {
         self.open_failures += 1;
         if self.open_failures >= MAX_OPEN_ATTEMPTS {
             self.parked = true;
-            self.next_at = None;
+            self.next_at = Some(now + PARKED_RETRY);
         } else {
             self.next_at = Some(now + backoff(self.failures));
         }
@@ -154,7 +160,18 @@ struct Slot {
 impl Slot {
     fn fail_open(&mut self, label: &str, err: &str, now: Instant) {
         self.retry.open_failed(now);
-        let tail = if self.retry.parked { "waiting for the device to come back" } else { "retrying" };
+        let tail = if !self.retry.parked {
+            "retrying".to_owned()
+        } else if err == E_NOT_FOUND {
+            "waiting for the device to come back".to_owned()
+        } else {
+            // Present but unopenable: most often another app holds it in exclusive mode.
+            format!(
+                "retrying every {} s; if another app uses it in exclusive mode, close that app or turn off \
+                 \"Allow applications to take exclusive control\" in the device's Windows sound properties",
+                PARKED_RETRY.as_secs()
+            )
+        };
         self.error = Some(format!("{label}: {err} ({tail})"));
     }
 }
@@ -274,7 +291,7 @@ impl Session {
         let host = host?;
         let (name, role) = self.selection.master().map(|(n, r)| (n.to_owned(), r))?;
         let result = find_device(host, false, &name)
-            .ok_or_else(|| "device not found".to_owned())
+            .ok_or_else(|| E_NOT_FOUND.to_owned())
             .and_then(|d| io::open_master(&d, self.settings.buffer_ms, &self.core, self.block, role));
         match result {
             Ok(o) => {
@@ -329,7 +346,7 @@ impl Session {
         }
         let burst = self.master_burst();
         let result = find_device(host, true, &name)
-            .ok_or_else(|| "device not found".to_owned())
+            .ok_or_else(|| E_NOT_FOUND.to_owned())
             .and_then(|d| io::open_capture(&d, self.settings.buffer_ms));
         let o = match result {
             Ok(o) => o,
@@ -363,7 +380,7 @@ impl Session {
         }
         let burst = self.master_burst();
         let result = find_device(host, false, &name)
-            .ok_or_else(|| "device not found".to_owned())
+            .ok_or_else(|| E_NOT_FOUND.to_owned())
             .and_then(|d| io::open_monitor(&d, self.settings.buffer_ms, self.block));
         let o = match result {
             Ok(o) => o,
@@ -573,12 +590,52 @@ mod tests {
         }
         r.open_failed(now);
         assert!(r.parked);
-        assert!(!r.due(now + Duration::from_secs(60)));
         r.reset(now);
         assert!(r.due(now));
         r.runtime_failed(now);
         assert!(!r.due(now));
         assert!(r.due(now + Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn parked_stream_keeps_retrying_slowly_without_a_device_change() {
+        // A device held in exclusive mode by another app stays enumerated, so the device list
+        // never changes: the parked slot must still be retried on its own.
+        let now = Instant::now();
+        let mut r = Retry::default();
+        for _ in 0..MAX_OPEN_ATTEMPTS {
+            r.open_failed(now);
+        }
+        assert!(r.parked);
+        assert!(!r.due(now + MAX_BACKOFF));
+        assert!(r.due(now + PARKED_RETRY));
+        // Failing again stays parked and schedules the next slow retry.
+        let later = now + PARKED_RETRY;
+        r.open_failed(later);
+        assert!(r.parked);
+        assert!(!r.due(later + MAX_BACKOFF));
+        assert!(r.due(later + PARKED_RETRY));
+        r.opened();
+        assert!(!r.parked && !r.due(later + PARKED_RETRY * 2));
+    }
+
+    #[test]
+    fn parked_message_tells_missing_from_busy_devices() {
+        let now = Instant::now();
+        let mut missing = Slot::default();
+        let mut busy = Slot::default();
+        for _ in 0..MAX_OPEN_ATTEMPTS - 1 {
+            missing.fail_open("microphone", E_NOT_FOUND, now);
+            busy.fail_open("microphone", "The requested device is temporarily busy.", now);
+        }
+        assert!(busy.error.as_deref().is_some_and(|e| e.ends_with("(retrying)")), "{:?}", busy.error);
+        missing.fail_open("microphone", E_NOT_FOUND, now);
+        busy.fail_open("microphone", "The requested device is temporarily busy.", now);
+        let missing = missing.error.unwrap_or_default();
+        let busy = busy.error.unwrap_or_default();
+        assert!(missing.contains("waiting for the device to come back"), "{missing}");
+        assert!(busy.contains("exclusive mode") && busy.contains("retrying every 30 s"), "{busy}");
+        assert!(!busy.contains("waiting for the device"), "{busy}");
     }
 
     #[test]

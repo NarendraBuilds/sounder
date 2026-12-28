@@ -1,7 +1,7 @@
 /** Mock handlers: clip playback (modes, overlap, polyphony, spam guard), the progress ticker and live meters. */
 import type { Clip, Meters, PlayOutcome } from "../../bindings";
 import { hiddenByVisibility } from "./query";
-import type { MockState, Voice } from "./state";
+import type { MockState, QueuedVoice, Voice } from "./state";
 import type { HandlerGroup } from "./types";
 
 type PlaybackCommands = "play_clip" | "release_clip" | "preview_clip" | "stop_clip" | "stop_all" | "panic";
@@ -16,6 +16,14 @@ function emitVoice(s: MockState, v: Voice, state: "playing" | "stopped", posMs: 
 export function stopVoice(s: MockState, v: Voice): void {
   if (!s.voices.delete(v.voiceId)) return;
   emitVoice(s, v, "stopped", s.now() - v.startedAt);
+}
+
+/** Drop queued voices matching `pred`, announcing each as stopped (as the engine does). */
+export function dropQueued(s: MockState, pred: (q: QueuedVoice) => boolean): void {
+  const dropped = s.queue.filter(pred);
+  if (dropped.length === 0) return;
+  s.queue = s.queue.filter((q) => !pred(q));
+  for (const q of dropped) s.emit("app://playback", { clipId: q.clipId, voiceId: q.voiceId, state: "stopped", posMs: 0, durMs: q.durMs });
 }
 
 function stopWhere(s: MockState, pred: (v: Voice) => boolean): number {
@@ -65,19 +73,20 @@ export function tick(s: MockState): void {
     emitVoice(s, v, "playing", pos);
   }
   if (s.queue.length > 0 && liveVoices(s).length === 0) {
-    const nextId = s.queue.shift()!;
-    const clip = s.clips.find((c) => c.id === nextId);
-    if (clip) startVoice(s, clip, false);
+    const next = s.queue.shift()!;
+    const clip = s.clips.find((c) => c.id === next.clipId);
+    if (clip) startVoice(s, clip, false, next.voiceId);
   }
   stopTickerIfIdle(s);
 }
 
-function startVoice(s: MockState, clip: Clip, preview: boolean): Voice {
+/** Start a voice (a queued voice keeps the id it was queued with). */
+function startVoice(s: MockState, clip: Clip, preview: boolean, voiceId = s.nextVoiceId++): Voice {
   const limit = Math.max(1, s.settings.playback.maxPolyphony);
   const sounding = [...s.voices.values()].sort((a, b) => a.startedAt - b.startedAt);
   while (sounding.length >= limit) stopVoice(s, sounding.shift()!);
   const v: Voice = {
-    voiceId: s.nextVoiceId++,
+    voiceId,
     clipId: clip.id,
     startedAt: s.now(),
     durMs: Math.max(1, clip.durationMs),
@@ -128,9 +137,11 @@ export function playbackHandlers(s: MockState): HandlerGroup<PlaybackCommands> {
       if (reason) return { type: "blocked", reason };
 
       const mine = liveVoices(s).filter((v) => v.clipId === clipId);
+      const queuedMine = s.queue.some((q) => q.clipId === clipId);
       const mode = clip.settings.playbackMode;
-      if (mine.length > 0 && (mode === "playStop" || mode === "loop")) {
+      if ((mine.length > 0 || queuedMine) && (mode === "playStop" || mode === "loop")) {
         mine.forEach((v) => stopVoice(s, v));
+        dropQueued(s, (q) => q.clipId === clipId);
         stopTickerIfIdle(s);
         return { type: "stopped" };
       }
@@ -139,13 +150,18 @@ export function playbackHandlers(s: MockState): HandlerGroup<PlaybackCommands> {
       if (wait > 0) return { type: "rateLimited", retryAfterMs: wait };
 
       mine.forEach((v) => stopVoice(s, v));
+      dropQueued(s, (q) => q.clipId === clipId);
       const others = liveVoices(s).filter((v) => v.clipId !== clipId);
       if (clip.settings.overlap === "queue" && others.length > 0) {
-        if (!s.queue.includes(clipId)) s.queue.push(clipId);
-        s.emit("app://playback", { clipId, voiceId: 0, state: "queued", posMs: 0, durMs: clip.durationMs });
+        const q: QueuedVoice = { voiceId: s.nextVoiceId++, clipId, durMs: Math.max(1, clip.durationMs) };
+        s.queue.push(q);
+        s.emit("app://playback", { clipId, voiceId: q.voiceId, state: "queued", posMs: 0, durMs: clip.durationMs });
         return { type: "queued" };
       }
-      if (clip.settings.overlap === "stopOthers") others.forEach((v) => stopVoice(s, v));
+      if (clip.settings.overlap === "stopOthers") {
+        others.forEach((v) => stopVoice(s, v));
+        dropQueued(s, () => true);
+      }
       const v = startVoice(s, clip, false);
       return { type: "started", voiceId: v.voiceId };
     },
@@ -165,21 +181,21 @@ export function playbackHandlers(s: MockState): HandlerGroup<PlaybackCommands> {
 
     stop_clip: ({ clipId }) => {
       s.findClip(clipId);
-      s.queue = s.queue.filter((id) => id !== clipId);
+      dropQueued(s, (q) => q.clipId === clipId);
       stopWhere(s, (v) => v.clipId === clipId);
       stopTickerIfIdle(s);
       return null;
     },
 
     stop_all: () => {
-      s.queue = [];
+      dropQueued(s, () => true);
       stopWhere(s, () => true);
       stopTickerIfIdle(s);
       return null;
     },
 
     panic: () => {
-      s.queue = [];
+      dropQueued(s, () => true);
       stopWhere(s, () => true);
       stopTickerIfIdle(s);
       s.settings.voice.fxEnabled = false;
@@ -187,6 +203,7 @@ export function playbackHandlers(s: MockState): HandlerGroup<PlaybackCommands> {
       s.abBypass = false;
       s.saveSettings();
       s.emitState();
+      // The real engine also mutes the soundboard until the next clip; the mock is silent anyway.
       s.toast("warning", "Panic: all clips stopped and voice FX bypassed");
       return null;
     },
