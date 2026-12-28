@@ -1,0 +1,79 @@
+{
+  "count": 137,
+  "next": "https://freesound.org/apiv2/search/?query=sad+trombone&page=2&page_size=30",
+  "previous": null,
+  "results": [
+    {
+      "id": 73581,
+      "name": "Sad Trombone.wav",
+      "username": "Benboncan",
+      "duration": 3.917,
+      "license": "Attribution",
+      "previews": {
+        "preview-lq-ogg": "https://cdn.freesound.org/previews/73/73581_634166-lq.ogg",
+        "preview-lq-mp3": "https://cdn.freesound.org/previews/73/73581_634166-lq.mp3",
+        "preview-hq-ogg": "https://cdn.freesound.org/previews/73/73581_634166-hq.ogg",
+        "preview-hq-mp3": "https://cdn.freesound.org/previews/73/73581_634166-hq.mp3"
+      },
+      "url": "https://freesound.org/people/Benboncan/sounds/73581/",
+      "tags": ["trombone", "sad", "fail", "wah"]
+    },
+    {
+      "id": 204567,
+      "name": "Whoosh fast",
+      "username": "fx_maker",
+      "duration": 0.84,
+      "license": "Creative Commons 0",
+      "previews": {
+        "preview-hq-mp3": "https://cdn.freesound.org/previews/204/204567_100001-hq.mp3"
+      },
+      "url": "https://freesound.org/people/fx_maker/sounds/204567/",
+      "tags": ["whoosh", "swoosh", "transition"]
+    },
+    {
+      "id": 31415,
+      "name": "crowd cheer short",
+      "username": "  oldtimer  ",
+      "duration": 6.5,
+      "license": "http://creativecommons.org/licenses/by/3.0/",
+      "previews": {
+        "preview-lq-mp3": "https://cdn.freesound.org/previews/31/31415_2718-lq.mp3"
+      },
+      "url": "https://freesound.org/people/oldtimer/sounds/31415/",
+      "tags": ["crowd", "cheer", "applause"]
+    },
+    {
+      "id": 99001,
+      "name": "ding ding",
+      "username": "nc_person",
+      "duration": 1.25,
+      "license": "Attribution NonCommercial",
+      "previews": {
+        "preview-hq-mp3": "https://cdn.freesound.org/previews/99/99001_5555-hq.mp3"
+      },
+      "url": "https://freesound.org/people/nc_person/sounds/99001/",
+      "tags": ["ding", "bell"]
+    },
+    {
+      "id": 1200,
+      "name": "",
+      "username": "sampler",
+      "duration": 2.0,
+      "license": "Sampling+",
+      "previews": {
+        "preview-hq-mp3": "https://cdn.freesound.org/previews/1/1200_7-hq.mp3"
+      },
+      "tags": []
+    },
+    {
+      "id": 5550,
+      "name": "processing, no preview yet",
+      "username": "newbie",
+      "duration": 4.0,
+      "license": "Creative Commons 0",
+      "previews": {},
+      "url": "https://freesound.org/people/newbie/sounds/5550/",
+      "tags": ["test"]
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "updatedAt": "2027-01-04",
+  "sources": [
+    {"id": "tiktok", "enabled": false},
+    {
+      "id": "myinstants",
+      "name": "Myinstants",
+      "url": "https://www.myinstants.com",
+      "description": "Switched off remotely.",
+      "mode": "urlImport",
+      "license": "personalUse",
+      "tosUrl": "https://www.myinstants.com/en/terms_of_use.html",
+      "verifiedAt": "2027-01-04",
+      "enabled": false,
+      "defaultTags": {"category": ["memes"]}
+    },
+    {
+      "id": "newsite",
+      "name": "New Site",
+      "url": "https://sounds.newsite.example",
+      "mode": "urlImport",
+      "license": "personalUse",
+      "defaultTags": {"category": "memes", "length": ["short"]}
+    },
+    {"id": "broken-entry", "mode": "api"}
+  ],
+  "trending": [
+    {
+      "id": "w01-vine-boom",
+      "title": "Vine Boom (still)",
+      "sourceId": "myinstants",
+      "url": "https://www.myinstants.com/en/search/?name=vine+boom",
+      "trendPeriod": "2027-W01",
+      "tags": {"category": ["memes"], "memeType": ["reaction"]}
+    },
+    {
+      "id": "w01-tiktok-sound",
+      "title": "A TikTok sound",
+      "sourceId": "tiktok",
+      "url": "https://www.tiktok.com/search?q=new+sound",
+      "trendPeriod": "2027-W01"
+    },
+    {
+      "id": "w01-newsite",
+      "title": "Fresh meme",
+      "sourceId": "newsite",
+      "url": "https://sounds.newsite.example/search?q=fresh",
+      "trendPeriod": "2027-W01",
+      "emoji": "🆕",
+      "tags": {"category": ["memes"], "memeType": ["reaction"], "mood": ["funny"]}
+    },
+    {
+      "id": "w01-youtube",
+      "title": "Skill issue",
+      "sourceId": "youtube",
+      "url": "https://www.youtube.com/results?search_query=skill+issue",
+      "trendPeriod": "2027-W01"
+    }
+  ]
+}

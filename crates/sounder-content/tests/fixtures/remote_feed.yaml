@@ -1,0 +1,8 @@
+# Minimal kill-switch feed: partial entries for bundled ids inherit everything else.
+updatedAt: "2027-01-11"
+sources:
+  - id: youtube
+    enabled: false
+  - id: freesound
+    enabled: false
+    notes: Paused while the API key is rotated.

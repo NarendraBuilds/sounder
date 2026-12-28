@@ -1,0 +1,19 @@
+{
+  "id": "abc123XYZ_0",
+  "title": "VINE BOOM SOUND EFFECT (HD)",
+  "fulltitle": "VINE BOOM SOUND EFFECT (HD)",
+  "duration": 3.0,
+  "duration_string": "3",
+  "is_live": false,
+  "was_live": false,
+  "extractor": "youtube",
+  "extractor_key": "Youtube",
+  "webpage_url": "https://www.youtube.com/watch?v=abc123XYZ_0",
+  "uploader": "Sound Effects Channel",
+  "formats": [
+    {"format_id": "140", "ext": "m4a", "acodec": "mp4a.40.2", "vcodec": "none", "abr": 129.5},
+    {"format_id": "251", "ext": "webm", "acodec": "opus", "vcodec": "none", "abr": 135.2}
+  ],
+  "_type": "video",
+  "epoch": 1798416000
+}

@@ -1,0 +1,15 @@
+[youtube] Extracting URL: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+[youtube] dQw4w9WgXcQ: Downloading webpage
+[youtube] dQw4w9WgXcQ: Downloading tv client config
+[youtube] dQw4w9WgXcQ: Downloading player 1a2b3c4d
+[youtube] dQw4w9WgXcQ: Downloading m3u8 information
+[info] dQw4w9WgXcQ: Downloading 1 format(s): 140
+[download] Destination: /tmp/.sounder-ytdlp-1/audio.m4a
+[download]   0.0% of    3.27MiB at  Unknown B/s ETA Unknown
+[download]  45.3% of    3.27MiB at    2.10MiB/s ETA 00:01
+[download] 100.0% of    3.27MiB at    2.95MiB/s ETA 00:00
+[download] 100% of    3.27MiB in 00:00:01 at 2.71MiB/s
+[FixupM4a] Correcting container of "/tmp/.sounder-ytdlp-1/audio.m4a"
+[ExtractAudio] Destination: /tmp/.sounder-ytdlp-1/audio.wav
+Deleting original file /tmp/.sounder-ytdlp-1/audio.m4a (pass -k to keep)
+[MoveFiles] Moving file "/tmp/.sounder-ytdlp-1/audio.wav"
