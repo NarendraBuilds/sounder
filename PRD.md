@@ -144,7 +144,7 @@ Sounder is a Windows desktop app that sits between your physical microphone and 
 
 **FR-2.4 Resource budget.**
 - DSP mode: under 3% CPU on a 6-core Ryzen 5 / i5.
-- AI mode: under 15% GPU on an RTX 3060, so the game keeps its frame rate.
+- AI mode: under 15% GPU on an RTX 3060, so the game keeps its frame rate. **Revised 2026-12-28:** published RVC benchmarks show 20–30% GPU utilisation even on an RTX 4090D, so this budget is not realistic at ≤ 150 ms. The v1.1 target is ≤ 50% GPU time on an RTX 3070 Ti Laptop with the game's FPS capped, plus automatic fallback to DSP when a block overruns (see Appendix C).
 
 ### 6.3 Soundboard and playback engine
 
@@ -438,11 +438,11 @@ Additional Valorant facets:
 
 | Area | Requirement |
 |---|---|
-| **Latency** | Mic → virtual mic: ≤ 20 ms (DSP), ≤ 150 ms (AI). Hotkey → audio: ≤ 30 ms. Android tap → audio: ≤ 80 ms p95 on 5 GHz Wi-Fi. |
-| **Performance** | Idle under 1% CPU and under 150 MB RAM. Never runs on the game's main thread. Audio thread runs at MMCSS "Pro Audio" priority. |
+| **Latency** | Mic → virtual mic: ≤ 20 ms (DSP), ≤ 150 ms (AI). Hotkey → audio: ≤ 30 ms. Android tap → audio: ≤ 80 ms p95 on 5 GHz Wi-Fi. *Note:* the ≤ 20 ms DSP figure is the latency Sounder's own processing adds (≤ 25 ms for formant presets). End-to-end latency from mic to the game's capture is typically **30–50 ms** with standard 10 ms WASAPI shared-mode periods, because cpal does not use `IAudioClient3`. Reaching 20 ms end to end needs a direct `IAudioClient3` minimum-period path (post-v1.0). |
+| **Performance** | Idle under 1% CPU and under 150 MB RAM for the audio core. The Tauri/WebView2 UI adds about 100–200 MB, so the whole app should idle **under 300 MB**. Never runs on the game's main thread. Audio thread runs at MMCSS "Pro Audio" priority. |
 | **Reliability** | Audio engine runs in a separate process from the UI, so a UI crash doesn't kill audio. Restarts automatically within 2 s. |
 | **Anti-cheat compatibility** | No injection, overlays hooked into the game, memory reads, or files in game directories. Signed binaries (EV code signing). Process-name detection only. Test regularly against Riot Vanguard, EAC, BattlEye, and FACEIT. |
-| **Security** | LAN API: TLS with a pinned certificate, a per-device token, and rate limiting. API is disabled while no devices are paired. Firewall rule allows the private network profile only. |
+| **Security** | LAN API: TLS with a pinned certificate, a per-device token, and rate limiting. API is disabled while no devices are paired. Firewall rule allows the private network profile only. Windows 11 marks newly joined Wi-Fi networks as **Public**, so the deck pairing screen must detect a Public profile and offer to switch the network to Private. |
 | **Privacy** | Mic audio never leaves the PC. Telemetry is opt-in, anonymous, and excludes clip names and audio. Transcription and AI run locally. |
 | **Accessibility** | Keyboard-navigable desktop UI. Screen-reader labels (UIA / TalkBack). Large-tile mode on Android. Color is never the only status indicator. |
 | **Localization** | English at launch. Hindi, Spanish, PT-BR, and JP in v1.1. |
@@ -681,7 +681,8 @@ sources(id, name, url, mode, license_class, tos_url, verified_at, enabled)
 ---
 
 ## Appendix A — Valorant setup checklist (shown in app)
-- [ ] Valorant → Settings → Audio → Voice Chat → **Input Device: Sounder Virtual Mic**
+- [ ] Valorant → Settings → Audio → Voice Chat → **Input Device: Sounder Virtual Mic** (in v1.0, which uses VB-Cable, this device is called **"CABLE Output (VB-Audio Virtual Cable)"**)
+- [ ] Windows → Sound → make sure **"CABLE Input" is not the default playback device**. Otherwise game and desktop audio leak into your mic.
 - [ ] **Party Voice Activation / Team Voice Activation: Open Mic** (Sounder handles PTT), or keep game PTT and accept that clips play only while it's held
 - [ ] **Input volume:** 100%. Sounder handles gain.
 - [ ] Windows → Sound → Sounder Virtual Mic → **disable "Allow applications to take exclusive control"** so Discord and Valorant can share it
@@ -695,3 +696,27 @@ sources(id, name, url, mode, license_class, tos_url, verified_at, enabled)
 - **WASAPI:** Windows Audio Session API. Low-latency audio I/O.
 - **SysVAD:** Microsoft's sample virtual audio driver.
 - **mDNS / DNS-SD:** Zero-config service discovery on a local network.
+
+## Appendix C — Target hardware: RTX 3070 Ti Laptop (8 GB)
+*Researched and adversarially verified on 2026-12-28. AI figures are extrapolated from published benchmarks. No public RVC measurement exists for this exact GPU, so benchmark it on the real laptop before committing to the v1.1 targets.*
+
+| Feature | Verdict on this laptop | Notes |
+|---|---|---|
+| DSP voice presets, noise suppression, soundboard, hotkeys, phone deck (v1.0) | **Works with large headroom** | CPU only: under 2–3% of a 12th-gen H or Ryzen 6000H CPU. No measurable FPS loss in Valorant. The GPU is not used. |
+| Speech-to-text search (whisper.cpp) | Works | Keep it on the CPU so it doesn't compete with the game. |
+| AI voices (RVC, v1.1) next to Valorant | **Feasible with conditions** | About 150–200 ms latency and 25–50% GPU time. Needs the game's FPS capped to the refresh rate, the dGPU selected explicitly (on Optimus laptops DirectML adapter 0 is often the iGPU), and AC power (on battery, GPU performance drops 58–80%). An RVC v2 model needs about 1–2 GB of VRAM. |
+| AI voices next to GPU-bound AAA games | Not realistic | The game uses 6–8 GB of VRAM and 100% of the GPU. Fall back to DSP. |
+
+**Inference stack for v1.1.**
+- DirectML is in maintenance mode (since 2025-07). Prefer ONNX Runtime with NVIDIA's TensorRT for RTX execution provider in FP16.
+- Keep DirectML or the WebGPU execution provider as the cross-vendor fallback.
+- Don't ship the CUDA execution provider: cuDNN and cuBLAS add 1.1–1.8 GB.
+
+**Laptop-specific pitfalls to handle in onboarding and docs.**
+- **OEM GPU modes:** "Eco", "Hybrid-iGPU-only" and similar modes disconnect the dGPU.
+- **OEM audio suites:** Nahimic and Sonic Studio process the mic. Recommend turning them off for the physical mic.
+- **Windows communications ducking:** reduces other sounds by 80% by default. Recommend setting it to "Do nothing".
+- **Bluetooth headsets:** switch to HFP mono when the mic is in use. Recommend a wired or 2.4 GHz headset.
+- **Headset over speakers:** laptop fans run at about 50–55 dB(A) under load, and v1.0 has no echo cancellation.
+- **Phone deck networking:** Windows 11 marks new networks Public, and guest or campus Wi-Fi often isolates clients. Provide fallbacks: manual IP entry, the Windows Mobile Hotspot, and `adb reverse` over USB.
+- **Build and test on the laptop itself:** Windows-specific code paths (WASAPI, hooks, SendInput, MMCSS) can only be verified on Windows. Also sign binaries early, because Smart App Control and Defender are hostile to unsigned apps that use input hooks.
