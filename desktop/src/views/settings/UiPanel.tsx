@@ -1,9 +1,10 @@
-/** Settings → Interface & About: library layout, window behavior, setup wizard and app info. */
+/** Settings → Interface & About: library layout, window behavior, setup wizard, updates and app info. */
 import type { LibraryView } from "../../bindings";
 import { Section, SelectField, Slider, Toggle } from "../../components/controls";
 import { useApp } from "../../store/app";
 import { confirmDialog } from "../../store/dialogs";
 import { useSettingsSaver } from "./saver";
+import { UpdatesSection } from "./UpdatesSection";
 
 const LAYOUTS: { value: LibraryView; label: string }[] = [
   { value: "grid", label: "Grid of tiles" },
@@ -33,6 +34,7 @@ export function UiPanel() {
           Run setup again
         </button>
       </Section>
+      <UpdatesSection />
       <Section title="About">
         <div className="kv small">
           <span>Version</span>

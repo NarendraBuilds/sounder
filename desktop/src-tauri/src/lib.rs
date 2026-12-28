@@ -36,6 +36,8 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // Only used from Rust (`commands::updates`); config in `tauri.conf.json` → `plugins.updater`.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(commands::handler())
         .setup(setup::setup)
         .on_window_event(setup::on_window_event)

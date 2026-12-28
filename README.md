@@ -77,6 +77,21 @@ device, so set CABLE Output as the default (and default communications) recordin
 - **Bluetooth headsets** switch to low-quality mono (HFP) when their mic is used. Prefer a wired or 2.4 GHz headset.
 - **Battery:** plug in while gaming.
 
+### 1.6 Updates
+
+Sounder updates itself from this repository's [GitHub Releases](https://github.com/NarendraBuilds/sounder/releases).
+
+- **Settings → Interface & About → Updates → Check for updates.** If a newer version exists you see its version and release
+  notes. **Install and restart** downloads it with a progress bar, then Sounder closes. The installer runs with a progress
+  window only (no questions, no admin prompt) and starts the new version.
+- By default Sounder also checks once, a few seconds after it starts. When an update exists, an **Update to x.y.z** button
+  appears in the top bar. Nothing is downloaded until you choose to install. Turn this off with *Check for updates when
+  Sounder starts*.
+- Every update is signed. Sounder checks the signature against a public key built into the app and refuses anything that
+  doesn't match.
+- Updates work from the first release that has the updater built in. If you installed an earlier build (for example a CI
+  artifact), install the latest release from the Releases page once by hand.
+
 ---
 
 ## 2. Build from source
@@ -111,6 +126,8 @@ cd android
 ```
 
 CI builds the Windows installer and the debug APK on every push (see `.github/workflows/ci.yml`; artifacts are attached to each run).
+Those builds can't update themselves. Releases that can (signed installer, `latest.json`, and the APK) are published by
+pushing a `vX.Y.Z` tag. See [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ---
 
@@ -161,6 +178,7 @@ and your teammates.
 | `cargo clippy --workspace --all-targets` | Lints |
 | `cargo check --target x86_64-pc-windows-msvc -p sounder-platform -p sounder-engine` | Type-check the Windows-only code from macOS/Linux (`rustup target add x86_64-pc-windows-msvc`) |
 | `./scripts/gen-bindings.sh` | Regenerate the TypeScript types in `desktop/src/bindings` from `crates/sounder-model`. CI fails if they are stale. |
+| `./scripts/bump-version.sh X.Y.Z` | Set the app version everywhere before tagging a release ([`docs/RELEASING.md`](docs/RELEASING.md)) |
 | `cd desktop && bun test && bun run typecheck` | UI tests (happy-dom, mock backend) and type check |
 | `cd android && ./gradlew testDebugUnitTest` | Android JVM tests (protocol codec, pairing, client state machine) |
 

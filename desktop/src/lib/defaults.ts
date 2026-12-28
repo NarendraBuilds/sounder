@@ -78,6 +78,7 @@ export function defaultSettings(): Settings {
       pinnedProfileId: null,
       startMinimized: false,
       closeToTray: true,
+      checkForUpdates: true,
     },
   };
 }

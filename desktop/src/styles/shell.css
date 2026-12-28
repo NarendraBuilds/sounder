@@ -143,6 +143,12 @@
   margin-left: auto;
 }
 
+.update-pill {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
 .profile-chip {
   display: flex;
   align-items: center;

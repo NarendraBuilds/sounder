@@ -13,6 +13,7 @@ import { findPreset, useData } from "../store/data";
 import { useMeters } from "../store/live";
 import { run } from "../store/run";
 import { useUi } from "../store/ui";
+import { useUpdates } from "../store/updates";
 import { ProfileChip } from "./ProfileChip";
 
 /** Gate label per mode. */
@@ -119,7 +120,20 @@ function LiveMeters() {
   );
 }
 
-/** Top bar: profile chip, voice FX toggle and preset, mic mute, gate indicator, meters, Stop all and Panic. */
+/** Shown once a check found a newer release; opens Settings → Interface & About to install it. */
+function UpdateButton() {
+  const update = useUpdates((s) => s.update);
+  const installing = useUpdates((s) => s.status === "installing");
+  const openSettings = useUi((s) => s.openSettings);
+  if (!update) return null;
+  return (
+    <button type="button" className="btn btn-sm update-pill" onClick={() => openSettings("ui")} title={`Sounder ${update.version} is available: see what's new and install it`}>
+      <Icon name="download" /> {installing ? "Updating…" : `Update to ${update.version}`}
+    </button>
+  );
+}
+
+/** Top bar: profile chip, voice FX toggle and preset, mic mute, gate indicator, meters, update notice, Stop all and Panic. */
 export function TopBar() {
   const hotkeys = useApp((s) => s.state?.settings.hotkeys);
   return (
@@ -130,6 +144,7 @@ export function TopBar() {
       <GateIndicator />
       <LiveMeters />
       <div className="topbar-actions">
+        <UpdateButton />
         <button
           type="button"
           className="btn"

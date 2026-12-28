@@ -88,6 +88,23 @@ fn settings_tolerate_missing_fields() {
 }
 
 #[test]
+fn settings_from_before_updates_check_for_updates() {
+    // A v0.1.0 settings file has no `checkForUpdates`: update checks default to on.
+    let s: Settings = serde_json::from_str(r#"{"ui":{"onboardingComplete":true,"closeToTray":false}}"#).unwrap();
+    assert!(s.ui.onboarding_complete);
+    assert!(!s.ui.close_to_tray);
+    assert!(s.ui.check_for_updates);
+}
+
+#[test]
+fn update_progress_wire_format() {
+    let p = UpdateProgress { phase: UpdatePhase::Downloading, downloaded: 1024, total: None };
+    assert_eq!(serde_json::to_value(&p).unwrap(), serde_json::json!({"phase": "downloading", "downloaded": 1024, "total": null}));
+    let info = UpdateInfo { version: "0.2.0".into(), current_version: "0.1.0".into(), notes: None, date: None };
+    assert_eq!(serde_json::to_value(&info).unwrap()["currentVersion"], "0.1.0");
+}
+
+#[test]
 fn clip_query_semantics_serialize() {
     let mut facets = BTreeMap::new();
     facets.insert(Facet::Agent, vec!["jett".to_string()]);

@@ -6,6 +6,7 @@ import { exploreHandlers } from "./handlers-explore";
 import { hotkeyHandlers } from "./handlers-hotkeys";
 import { libraryHandlers } from "./handlers-library";
 import { playbackHandlers, startMeters } from "./handlers-playback";
+import { sampleUpdate, updateHandlers } from "./handlers-updates";
 import { MockState, type MockOptions } from "./state";
 import type { Handler, Handlers } from "./types";
 
@@ -27,7 +28,10 @@ function errorMessage(e: unknown): string {
   return String(e);
 }
 
-/** Browser defaults: `?fresh` resets persisted settings, `?nocable` simulates a missing VB-Cable, `?onboarding` forces the wizard. */
+/**
+ * Browser defaults: `?fresh` resets persisted settings, `?nocable` simulates a missing VB-Cable,
+ * `?onboarding` forces the wizard, `?update` offers a newer release.
+ */
 function browserDefaults(): MockOptions {
   if (typeof window === "undefined" || typeof location === "undefined") return {};
   try {
@@ -36,6 +40,7 @@ function browserDefaults(): MockOptions {
     if (params.has("fresh")) localStorage.removeItem("sounder.mock.settings.v1");
     if (params.has("nocable")) opts.virtualCableInstalled = false;
     if (params.has("onboarding")) opts.onboardingComplete = false;
+    if (params.has("update")) opts.availableUpdate = sampleUpdate();
     return opts;
   } catch {
     return {};
@@ -52,6 +57,7 @@ export function createMockBackend(options?: MockOptions): MockBackend {
     ...hotkeyHandlers(state),
     ...deckHandlers(state),
     ...exploreHandlers(state),
+    ...updateHandlers(state),
   };
   if (state.opts.meters) startMeters(state);
 

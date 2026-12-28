@@ -1017,6 +1017,31 @@ legend {
   accent-color: var(--bad);
 }
 
+/* ---------- updates (settings → interface & about) ---------- */
+
+.update-release p {
+  margin: 0;
+}
+
+.update-notes {
+  margin-top: 8px;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  color: var(--text-dim);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.update-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* ---------- settings ---------- */
 
 .settings-layout {

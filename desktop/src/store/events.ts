@@ -7,6 +7,7 @@ import { useLibrary } from "./library";
 import { useImports, useMeters, usePlayback } from "./live";
 import { useToasts } from "./toasts";
 import { useUi } from "./ui";
+import { useUpdates } from "./updates";
 
 /** Does a state change alter which clips the library shows (profile → competitive, visibility toggles)? */
 export function visibilityChanged(prev: AppState, next: AppState): boolean {
@@ -72,6 +73,7 @@ export async function subscribeAll(): Promise<() => void> {
     on("app://toast", (t) => void useToasts.getState().push(t.level, t.message)),
     on("app://import-progress", (p) => useImports.getState().set(p)),
     on("app://devices", (devices) => useApp.setState({ devices })),
+    on("app://update", (p) => useUpdates.getState().setProgress(p)),
   ]);
   return () => {
     unwatch();

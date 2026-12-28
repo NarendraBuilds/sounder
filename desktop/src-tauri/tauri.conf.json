@@ -37,5 +37,12 @@
       "webviewInstallMode": { "type": "embedBootstrapper" },
       "nsis": { "installMode": "currentUser" }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE4Q0UxMEM1NEQ0MjM3MTcKUldRWE4wSk54UkRPR0ZvZXhKOWc2dEFFZmhTTElPdTVxQ3pJbnJ0YWhJWUpseWwzZnF3T3hOYUUK",
+      "endpoints": ["https://github.com/NarendraBuilds/sounder/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
   }
 }

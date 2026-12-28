@@ -10,6 +10,7 @@ import { initialLibrary, useLibrary } from "./library";
 import { useImports, useMeters, usePlayback } from "./live";
 import { resetToasts } from "./toasts";
 import { initialUi, useUi } from "./ui";
+import { initialUpdates, useUpdates } from "./updates";
 
 /** Reset every store to its initial state (tests). */
 export function resetAllStores(): void {
@@ -24,5 +25,6 @@ export function resetAllStores(): void {
   useDialogs.setState({ request: null });
   useClipCache.setState({ byId: {} });
   useExplore.setState({ ...initialExplore });
+  useUpdates.setState({ ...initialUpdates });
   resetToasts();
 }

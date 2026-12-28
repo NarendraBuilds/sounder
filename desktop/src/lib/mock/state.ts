@@ -14,6 +14,7 @@ import type {
   Profile,
   Settings,
   ToastLevel,
+  UpdateInfo,
   Visibility,
 } from "../../bindings";
 import type { EventName, Events } from "../api";
@@ -47,10 +48,12 @@ export interface MockOptions {
   tickMs?: number;
   /** Clock (tests may freeze time). */
   now?: () => number;
+  /** Release `check_for_update` finds (`?update` in the browser). Default none: up to date. */
+  availableUpdate?: UpdateInfo | null;
 }
 
 /** Resolved options. */
-export type ResolvedOptions = Required<Omit<MockOptions, "onboardingComplete">> & { onboardingComplete: boolean | undefined };
+export type ResolvedOptions = Required<Omit<MockOptions, "onboardingComplete" | "availableUpdate">> & { onboardingComplete: boolean | undefined };
 
 const STORAGE_KEY = "sounder.mock.settings.v1";
 
@@ -102,6 +105,14 @@ export class MockState {
   starts: number[] = [];
   nextVoiceId = 1;
   xruns = 0;
+  /** Version in `get_app_state` (an installed mock update replaces it). */
+  version = "0.1.0-mock";
+  /** Release `check_for_update` reports; `null` = up to date. */
+  availableUpdate: UpdateInfo | null;
+  /** `check_for_update` fails with this message, if set (tests). */
+  updateCheckError: string | null = null;
+  /** `install_update` fails with this message after downloading, if set (tests). */
+  updateInstallError: string | null = null;
   readonly calls: { cmd: string; args: unknown }[] = [];
   private listeners = new Map<EventName, Set<Listener>>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
@@ -121,6 +132,7 @@ export class MockState {
       tickMs: options.tickMs ?? 100,
       now: options.now ?? (() => Date.now()),
     };
+    this.availableUpdate = options.availableUpdate ?? null;
     const now = this.now();
     this.settings = this.loadSettings();
     if (this.opts.onboardingComplete !== undefined) this.settings.ui.onboardingComplete = this.opts.onboardingComplete;
@@ -367,7 +379,7 @@ export class MockState {
   appState(): AppState {
     const profile = this.activeProfile();
     return {
-      version: "0.1.0-mock",
+      version: this.version,
       platform: "windows",
       settings: structuredClone(this.settings),
       engine: this.engine(),
