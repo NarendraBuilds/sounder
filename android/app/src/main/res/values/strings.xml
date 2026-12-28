@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sounder Deck</string>
+
+    <!-- Common -->
+    <string name="action_cancel">Cancel</string>
+    <string name="action_close">Close</string>
+    <string name="action_back">Back</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_ok">OK</string>
+    <string name="action_done">Done</string>
+    <string name="action_continue">Continue</string>
+    <string name="action_forget">Forget</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_more">More options</string>
+
+    <!-- Servers screen -->
+    <string name="servers_title">Sounder Deck</string>
+    <string name="servers_paired">Paired desktops</string>
+    <string name="servers_nearby">On this network</string>
+    <string name="servers_empty">No desktop paired yet. On your PC open Sounder → Deck → Pair a phone, then scan the QR code.</string>
+    <string name="servers_searching">Looking for Sounder on this network…</string>
+    <string name="servers_scan">Scan QR code</string>
+    <string name="servers_manual">Enter code manually</string>
+    <string name="servers_forget_title">Forget %1$s?</string>
+    <string name="servers_forget_body">This phone will need to be paired again to control this desktop.</string>
+    <string name="servers_badge_paired">Paired</string>
+    <string name="servers_badge_incompatible">Needs a different app version</string>
+    <string name="servers_hosts">%1$s · port %2$d</string>
+    <string name="servers_local_network_denied">Local network access is off, so nearby desktops can\'t be found or reached. Allow it in system settings.</string>
+    <string name="servers_grant">Allow</string>
+
+    <!-- Manual pairing -->
+    <string name="pair_manual_title">Pair manually</string>
+    <string name="pair_manual_hint">Use the host, port and 8-character code shown in the desktop\'s pairing window.</string>
+    <string name="pair_manual_for">Pairing with %1$s</string>
+    <string name="pair_field_host">Host or IP</string>
+    <string name="pair_field_port">Port</string>
+    <string name="pair_field_code">Pairing code</string>
+    <string name="pair_err_no_host">Enter the desktop\'s IP address</string>
+    <string name="pair_err_bad_host">Not a valid host</string>
+    <string name="pair_err_bad_port">Port must be 1–65535</string>
+    <string name="pair_err_bad_code">8 characters: A–Z (no I, O) and 2–9</string>
+    <string name="pair_probing">Contacting %1$s…</string>
+    <string name="pair_probe_failed_title">Couldn\'t reach the desktop</string>
+    <string name="pair_probe_failed_body">Check that Sounder is running, the phone is on the same Wi‑Fi, and the address is right.\n\n%1$s</string>
+    <string name="pair_confirm_title">Check the fingerprint</string>
+    <string name="pair_confirm_body">Make sure the desktop\'s pairing window shows this fingerprint:</string>
+    <string name="pair_confirm_full">Full certificate fingerprint (SHA-256)</string>
+    <string name="pair_confirm_mismatch">Warning: this does not match the fingerprint the desktop advertised on the network. Someone may be intercepting the connection.</string>
+    <string name="pair_confirm_ok">It matches, pair</string>
+    <string name="pair_link_title">Pair with %1$s?</string>
+    <string name="pair_link_body">A link asked to pair this phone with %1$s (%2$s). Only continue if you just started pairing on your PC.</string>
+    <string name="pair_link_ok">Pair</string>
+    <string name="pair_in_progress">Pairing with %1$s…</string>
+    <string name="pair_retrying">Still trying to reach the desktop…</string>
+    <string name="pair_failed_title">Pairing failed</string>
+    <string name="pair_failed_code">The code was not accepted. Codes are single-use; start a new pairing on the desktop and try again.</string>
+    <string name="pair_failed_expired">The pairing window on the desktop has expired. Open it again and retry.</string>
+    <string name="pair_try_again">Try again</string>
+    <string name="pair_scan_again">Scan again</string>
+
+    <!-- Scanner -->
+    <string name="scan_title">Scan pairing code</string>
+    <string name="scan_hint">Point the camera at the QR code in Sounder → Deck → Pair a phone</string>
+    <string name="scan_permission">Camera access is needed to scan the pairing QR code.</string>
+    <string name="scan_grant">Allow camera</string>
+    <string name="scan_unavailable">No camera available.</string>
+
+    <!-- Status -->
+    <string name="status_idle">Offline</string>
+    <string name="status_connecting">Connecting to %1$s…</string>
+    <string name="status_authenticating">Signing in…</string>
+    <string name="status_pairing">Pairing…</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_connected_rtt">Connected · %1$d ms</string>
+    <string name="status_reconnecting">Reconnecting in %1$s s</string>
+    <string name="status_stopped">Disconnected</string>
+
+    <!-- Stop reasons -->
+    <string name="stop_needs_pairing_title">Pair again</string>
+    <string name="stop_needs_pairing_body">%1$s no longer accepts this phone\'s credentials. Pair again to keep using it.</string>
+    <string name="stop_revoked_title">Removed from desktop</string>
+    <string name="stop_revoked_body">This phone was removed in Sounder on the PC. Its saved credentials were deleted.</string>
+    <string name="stop_update_title">Update required</string>
+    <string name="stop_update_body">This version of Sounder Deck can\'t talk to the desktop. Update the app (or the desktop) so both use the same protocol version.</string>
+    <string name="stop_cert_title">Certificate changed</string>
+    <string name="stop_cert_body">The desktop presented a different certificate than the one saved when pairing (expected %1$s, got %2$s). If Sounder was reinstalled, pair again; otherwise someone may be intercepting the connection.</string>
+    <string name="stop_unreachable_title">Desktop unreachable</string>
+    <string name="stop_invalid_title">Credentials unreadable</string>
+    <string name="stop_invalid_body">The saved credentials for this desktop can\'t be used anymore. Pair again.</string>
+    <string name="stop_pair_again">Pair again</string>
+
+    <!-- Deck -->
+    <string name="deck_back">Back to desktops</string>
+    <string name="deck_search">Search</string>
+    <string name="deck_volumes">Volumes</string>
+    <string name="deck_fx">FX</string>
+    <string name="deck_preset">Voice preset</string>
+    <string name="deck_no_preset">No preset</string>
+    <string name="deck_mic_mute">Mute mic</string>
+    <string name="deck_mic_unmute">Unmute mic</string>
+    <string name="deck_gate_open">Mic gate open</string>
+    <string name="deck_stop_all">Stop all</string>
+    <string name="deck_panic">PANIC</string>
+    <string name="deck_panic_description">Panic: stop everything and bypass voice FX</string>
+    <string name="deck_browse">Browse</string>
+    <string name="deck_page_empty">No clips on this page yet.</string>
+    <string name="deck_loading">Waiting for the library…</string>
+    <string name="deck_profile">Profile: %1$s</string>
+    <string name="deck_reorder">Reorder favorites</string>
+    <string name="deck_reorder_hint">Drag the handles or use the arrows, then tap Done.</string>
+    <string name="deck_move_up">Move up</string>
+    <string name="deck_move_down">Move down</string>
+    <string name="deck_drag">Drag to reorder</string>
+    <string name="deck_reorder_sent">Favorites order updated</string>
+
+    <!-- Tile -->
+    <string name="tile_description">%1$s, %2$s</string>
+    <string name="tile_hold">Hold to play</string>
+    <string name="tile_loop">Loops</string>
+    <string name="tile_favorite">Favorite</string>
+    <string name="tile_playing">Playing</string>
+    <string name="tile_menu_preview">Preview on phone</string>
+    <string name="tile_menu_stop_preview">Stop preview</string>
+    <string name="tile_menu_favorite_add">Add to favorites</string>
+    <string name="tile_menu_favorite_remove">Remove from favorites</string>
+    <string name="tile_menu_play">Play on PC</string>
+    <string name="tile_menu_stop">Stop on PC</string>
+
+    <!-- Browse / filters -->
+    <string name="browse_search_hint">Search clips</string>
+    <string name="browse_clear_search">Clear search</string>
+    <string name="browse_filters">Filters</string>
+    <string name="browse_filters_count">Filters (%1$d)</string>
+    <string name="browse_clear_filters">Clear all</string>
+    <string name="browse_results">%1$d clips</string>
+    <string name="browse_no_results">No clips match.</string>
+    <string name="browse_remove_filter">Remove filter %1$s</string>
+
+    <!-- Volumes -->
+    <string name="volume_soundboard">Soundboard</string>
+    <string name="volume_voice">Voice</string>
+    <string name="volume_monitor">Monitor (your headphones)</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Deck settings</string>
+    <string name="settings_columns">Columns (portrait): %1$d</string>
+    <string name="settings_columns_hint">Landscape and tablets add columns automatically.</string>
+    <string name="settings_keep_screen_on">Keep screen on</string>
+    <string name="settings_lock_landscape">Lock to landscape</string>
+    <string name="settings_amoled">AMOLED black</string>
+    <string name="settings_haptics">Haptic feedback</string>
+    <string name="settings_server">Desktop</string>
+    <string name="settings_fingerprint">Certificate %1$s</string>
+    <string name="settings_forget_server">Forget this desktop</string>
+
+    <!-- Messages -->
+    <string name="msg_rate_limited">%1$s is cooling down (%2$s s)</string>
+    <string name="msg_not_connected">Not connected to the desktop</string>
+    <string name="msg_preview_failed">Couldn\'t play the preview</string>
+    <string name="msg_invalid_link">That QR code isn\'t a Sounder pairing code</string>
+    <string name="msg_invalid_link_version">This pairing code needs a newer Sounder Deck</string>
+    <string name="msg_paired">Paired with %1$s</string>
+    <string name="msg_server_error">Desktop: %1$s</string>
+</resources>
