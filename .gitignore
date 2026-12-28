@@ -1,0 +1,25 @@
+# Rust
+/target/
+**/target/
+# Cargo.lock is committed after integration; ignored while parallel branches are in flight
+Cargo.lock
+# JS
+node_modules/
+desktop/dist/
+*.tsbuildinfo
+# Tauri
+desktop/src-tauri/gen/
+# Android
+android/.gradle/
+android/**/build/
+android/local.properties
+android/.idea/
+android/.kotlin/
+*.keystore
+*.jks
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+# local agent state
+.claude/

@@ -1,0 +1,23 @@
+[package]
+name = "sounder-platform"
+description = "OS integration: foreground process name, MMCSS thread priority, mouse side-button hook, key injection, LAN addresses, computer name."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror = "2.0.27"
+if-addrs = "0.16.0"
+hostname = "0.4.2"
+tracing = "0.1.45"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+  "Win32_System_ProcessStatus",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_Media_Audio",
+  "Win32_System_LibraryLoader",
+] }

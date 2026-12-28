@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/sounder-model",
+  "crates/sounder-dsp",
+  "crates/sounder-engine",
+  "crates/sounder-platform",
+  "crates/sounder-library",
+  "crates/sounder-content",
+  "crates/sounder-server",
+  "desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+
+[profile.dev]
+# DSP code is unusably slow at opt-level 0; keep debug info but optimise.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

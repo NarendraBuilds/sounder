@@ -1,0 +1,17 @@
+[package]
+name = "sounder-engine"
+description = "Real-time audio engine: mic capture -> gate -> voice FX -> mixer (+ soundboard) -> limiter -> virtual mic, plus monitor output."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sounder-model = { path = "../sounder-model" }
+sounder-dsp = { path = "../sounder-dsp" }
+sounder-platform = { path = "../sounder-platform" }
+cpal = "0.18.2"
+rtrb = "0.4.1"
+crossbeam-channel = "0.5.17"
+thiserror = "2.0.27"
+parking_lot = "0.13.0"
+tracing = "0.1.45"

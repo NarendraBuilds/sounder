@@ -1,0 +1,41 @@
+[package]
+name = "sounder-desktop"
+description = "Sounder desktop app (Tauri 2): wires the engine, library, content and deck server to the UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "sounder"
+
+[lib]
+name = "sounder_desktop_lib"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "sounder"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+sounder-model = { path = "../../crates/sounder-model" }
+sounder-dsp = { path = "../../crates/sounder-dsp" }
+sounder-engine = { path = "../../crates/sounder-engine" }
+sounder-platform = { path = "../../crates/sounder-platform" }
+sounder-library = { path = "../../crates/sounder-library" }
+sounder-content = { path = "../../crates/sounder-content" }
+sounder-server = { path = "../../crates/sounder-server" }
+tauri = { version = "2.13.1", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2.4.1"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-single-instance = "2.5.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.1", features = ["sync", "time", "rt-multi-thread", "macros"] }
+crossbeam-channel = "0.5.17"
+parking_lot = "0.13.0"
+thiserror = "2.0.27"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+uuid = { version = "1.30.0", features = ["v4"] }
