@@ -263,6 +263,32 @@ fn starter_pack_is_idempotent() {
     assert_eq!(t.all_clips().unwrap().len(), count);
 }
 
+/// An app update reopens the same data folder: the user's own clips stay, and starter sounds
+/// they deleted are not reinstalled, even if the starter pack is installed again.
+#[test]
+fn deleted_starter_sounds_and_own_clips_survive_a_reopen() {
+    let t = open();
+    t.install_starter_pack().unwrap();
+    let starters = t.all_clips().unwrap();
+    assert!(starters.len() >= 2);
+    let deleted: Vec<_> = starters.iter().take(2).map(|c| c.id.clone()).collect();
+    t.delete_clips(&deleted).unwrap();
+    let own = t.import_samples("my clip", &sine(330.0, 400, 48_000, 0.5), 48_000, &ImportOptions::default());
+    let own = own.clip.unwrap_or_else(|| panic!("{:?}", own.error));
+    let before: Vec<_> = t.all_clips().unwrap().into_iter().map(|c| c.id).collect();
+
+    let TestLib { dir, lib } = t;
+    drop(lib);
+    let reopened = sounder_library::Library::open(dir.path()).unwrap();
+    assert_eq!(reopened.install_starter_pack().unwrap(), 0, "deleted starter sounds stay deleted");
+    let after: Vec<_> = reopened.all_clips().unwrap().into_iter().map(|c| c.id).collect();
+    assert_eq!(after.len(), before.len());
+    assert!(before.iter().all(|id| after.contains(id)));
+    assert!(after.contains(&own.id));
+    assert!(deleted.iter().all(|id| !after.contains(id)));
+    assert!(reopened.clip_path(&own.id).unwrap().is_file(), "the clip's audio file is still there");
+}
+
 #[test]
 fn stale_import_temp_files_are_removed_on_open() {
     let dir = tempfile::tempdir().unwrap();
