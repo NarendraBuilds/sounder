@@ -64,13 +64,16 @@ fn without_parentheticals(s: &str) -> String {
 }
 
 /// Does this heading (below the ultimate) say the enemy team *hears* the lines ("Enemy Cast",
-/// "Enemy Recast", "Heard by enemies")? Headings about a target ("Kill detained enemy",
-/// "Enemy Captured", "First enemy enters line of sight") don't.
+/// "Enemy Recast", "Heard by enemies", KAY/O's "Enemy Downed"/"Enemy Rebooted" next to "Ally
+/// Downed"/"Ally Rebooted")? Headings about a target ("Kill detained enemy", "Enemy Captured",
+/// "First enemy enters line of sight") don't.
 fn is_heard_by_enemy(w: &[String]) -> bool {
     let enemy = |s: &String| s == "enemy" || s == "enemies";
     match w {
         [first] => enemy(first),
-        [first, second, ..] if enemy(first) => matches!(second.as_str(), "cast" | "recast" | "hears" | "hear" | "team"),
+        [first, second, ..] if enemy(first) => {
+            matches!(second.as_str(), "cast" | "recast" | "hears" | "hear" | "team" | "downed" | "rebooted" | "reboot")
+        }
         _ => has_phrase(w, "heard by enemy") || has_phrase(w, "heard by enemies") || has_phrase(w, "heard by the enemy"),
     }
 }
@@ -522,6 +525,12 @@ mod tests {
             (&["Abilities", "Gale Force", "Enemy Recast"], Some("ultimate-enemy")),
             (&["Abilities", "Gale Force", "Heard by enemies"], Some("ultimate-enemy")),
             (&["Abilities", "Gale Force", "Enemy"], Some("ultimate-enemy")),
+        // KAY/O's NULL/cmd: lines for allies and for enemies when downed or rebooted.
+        (&["Abilities", "Gale Force", "Ally Downed"], Some("ultimate")),
+        (&["Abilities", "Gale Force", "Enemy Downed"], Some("ultimate-enemy")),
+        (&["Abilities", "Gale Force", "Ally Rebooted"], Some("ultimate")),
+        (&["Abilities", "Gale Force", "Enemy Rebooted"], Some("ultimate-enemy")),
+        (&["Abilities", "Gale Force", "Downed", "Enemy Downed"], Some("ultimate-enemy")),
             // Headings that only list the ultimate in parentheses.
             (&["Abilities", "Puffs (Gust, Gale Force)", "Picking up Gust"], Some("ability-callout")),
             (&["Abilities", "Energy (Hop, Gale Force)", "Depleted"], Some("ability-callout")),
@@ -672,6 +681,39 @@ mod tests {
         );
         assert_eq!(ex.ultimate.as_deref(), Some("Gale Force"));
         assert_eq!(ex.sections.len(), 4);
+    }
+
+    /// KAY/O's page: NULL/cmd has lines for allies and for enemies when he's downed or rebooted.
+    #[test]
+    fn ultimate_lines_heard_by_enemies_when_downed_or_rebooted() {
+        let html = format!(
+            "{}{}{}<ul><li>{} \"Invented ally downed.\"</li></ul>{}<ul><li>{} \"Invented enemy downed.\"</li></ul>{}<ul><li>{} \"Invented ally rebooted.\"</li></ul>{}<ul><li>{} \"Invented enemy rebooted.\"</li></ul>",
+            headline(2, "Abilities"),
+            headline(3, "NULL/cmd"),
+            headline(4, "Ally Downed"),
+            button("KAYOUltDowned1.mp3"),
+            headline(4, "Enemy Downed"),
+            button("KAYOUltDowned2.mp3"),
+            headline(4, "Ally Rebooted"),
+            button("KAYOUltReboot1.mp3"),
+            headline(4, "Enemy Rebooted"),
+            button("KAYOUltReboot3.mp3"),
+        );
+        let base = base();
+        let ex = extract_lines(&Page { title: "KAYO/Quotes", html: &html, sections: &[], base: &base }, PREFIX, Some("NULL/cmd"));
+        let got: Vec<_> = ex.lines.iter().map(|l| (l.id.as_str(), l.line_type.as_deref())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("KAYOUltDowned1.mp3", Some("ultimate")),
+                ("KAYOUltDowned2.mp3", Some("ultimate-enemy")),
+                ("KAYOUltReboot1.mp3", Some("ultimate")),
+                ("KAYOUltReboot3.mp3", Some("ultimate-enemy")),
+            ]
+        );
+        // Without the ultimate's name, these headings point at it too.
+        let guessed = extract_lines(&Page { title: "KAYO/Quotes", html: &html, sections: &[], base: &base }, PREFIX, None);
+        assert_eq!(guessed.ultimate.as_deref(), Some("NULL/cmd"));
     }
 
     #[test]

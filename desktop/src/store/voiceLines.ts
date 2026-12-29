@@ -143,6 +143,9 @@ export async function addVoiceLines(add: VoiceLineAdd): Promise<VoiceLineImportS
     toast("success", `Added “${label}” to your library`);
   } else if (summary.skipped) {
     toast("info", `“${label}” is already in your library`);
+  } else if (summary.cancelled) {
+    // Cancel stops every voice-line add, so a bulk add's Cancel (perhaps another agent's) ends this one too.
+    toast("info", `Stopped adding “${label}”`);
   }
   return summary;
 }

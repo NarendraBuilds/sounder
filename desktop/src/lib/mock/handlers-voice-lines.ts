@@ -10,8 +10,28 @@ import { WIKI_ERRORS, mockAgentVoiceLines, voiceLineAttribution, voiceLineMislea
 
 type VoiceLineCommands = "get_agent_voice_lines" | "preview_voice_line" | "import_voice_lines" | "cancel_voice_line_import";
 
-/** Downloads at a time (the core's `MAX_PARALLEL_DOWNLOADS`). */
+/** Downloads at a time, across every import call (the core's shared `MAX_PARALLEL_DOWNLOADS` semaphore). */
 const PARALLEL = 2;
+
+/** A counting semaphore: `acquire` waits for one of `slots`; `release` hands it to the next waiter. */
+function limiter(slots: number): { acquire(): Promise<void>; release(): void } {
+  let free = slots;
+  const waiting: (() => void)[] = [];
+  return {
+    acquire() {
+      if (free > 0) {
+        free -= 1;
+        return Promise.resolve();
+      }
+      return new Promise((resolve) => waiting.push(resolve));
+    },
+    release() {
+      const next = waiting.shift();
+      if (next) next();
+      else free += 1;
+    },
+  };
+}
 
 function findAgent(agentId: string): ValorantAgent {
   const agent = mockAgents().find((a) => a.id === agentId);
@@ -39,6 +59,7 @@ const result = (lineId: string, status: VoiceLineStatus, clipId: string | null =
 
 /** Voice-line handlers over the invented fixture in `./voiceLines`. */
 export function voiceLineHandlers(s: MockState): HandlerGroup<VoiceLineCommands> {
+  const downloads = limiter(PARALLEL);
   return {
     get_agent_voice_lines: async ({ agentId, refresh }) => {
       const agent = findAgent(agentId);
@@ -61,7 +82,9 @@ export function voiceLineHandlers(s: MockState): HandlerGroup<VoiceLineCommands>
       const agent = findAgent(agentId);
       const ids = [...new Set(lineIds.map((id) => id.trim()).filter(Boolean))];
       if (ids.length === 0) throw new Error("Pick at least one voice line to add.");
-      checkWiki(s);
+      // The core reads the page it listed from its 30-minute cache, so a dropped connection
+      // fails each download (below), not the call; a changed page or the kill-switch fail the call.
+      if (s.wikiFailure !== "offline") checkWiki(s);
       const page = mockAgentVoiceLines(agent);
       const gen = s.voiceLineCancel;
       const results: VoiceLineResult[] = new Array(ids.length);
@@ -78,27 +101,36 @@ export function voiceLineHandlers(s: MockState): HandlerGroup<VoiceLineCommands>
           const i = next++;
           const id = ids[i]!;
           const line = page.lines.find((l) => l.id === id);
-          if (s.voiceLineCancel !== gen) {
-            finish(i, result(id, "cancelled"));
-            continue;
-          }
           if (!line) {
             finish(i, result(id, "failed", null, "This line is no longer on the wiki page. Refresh the list."));
             continue;
           }
-          const existing = clipByUrl(s).get(line.audioUrl);
-          if (existing || inFlight.has(line.audioUrl)) {
-            finish(i, result(id, "skipped", existing ?? null, existing ? null : "Already being added."));
-            continue;
-          }
-          inFlight.add(line.audioUrl);
-          await s.voiceLineDownload();
-          inFlight.delete(line.audioUrl);
           if (s.voiceLineCancel !== gen) {
             finish(i, result(id, "cancelled"));
             continue;
           }
-          const failure = s.voiceLineFailures.get(id);
+          await downloads.acquire();
+          try {
+            if (s.voiceLineCancel !== gen) {
+              finish(i, result(id, "cancelled"));
+              continue;
+            }
+            const existing = clipByUrl(s).get(line.audioUrl);
+            if (existing || inFlight.has(line.audioUrl)) {
+              finish(i, result(id, "skipped", existing ?? null, existing ? null : "Already being added."));
+              continue;
+            }
+            inFlight.add(line.audioUrl);
+            await s.voiceLineDownload();
+            inFlight.delete(line.audioUrl);
+          } finally {
+            downloads.release();
+          }
+          if (s.voiceLineCancel !== gen) {
+            finish(i, result(id, "cancelled"));
+            continue;
+          }
+          const failure = s.wikiFailure === "offline" ? WIKI_ERRORS.offline : s.voiceLineFailures.get(id);
           if (failure) {
             finish(i, result(id, "failed", null, failure));
             continue;
@@ -109,7 +141,7 @@ export function voiceLineHandlers(s: MockState): HandlerGroup<VoiceLineCommands>
             durationMs: 900 + (hashString(id) % 2400),
             tags: voiceLineTags(speaker, line),
             transcript: line.transcript,
-            misleading: voiceLineMisleading(line),
+            misleading: voiceLineMisleading(agent, line),
             emoji: "🎙️",
             provenance: {
               sourceId: "valorant-wiki",

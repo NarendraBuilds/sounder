@@ -101,9 +101,15 @@ export function voiceLineTags(agent: ValorantAgent, line: VoiceLine): Partial<Re
   return tags;
 }
 
-/** Does `line` sound like a real game callout (spike, pings)? The core's `voice_line_misleading`. */
-export function voiceLineMisleading(line: VoiceLine): boolean {
-  return line.lineType === "spike" || line.section.some((s) => /\b(ping|pings|spotted)\b/i.test(s));
+/**
+ * Does `line` of `agent`'s page sound like a real game callout (spike, pings)? The core's
+ * `voice_line_misleading`: a top-level heading that is the agent's own name (Killjoy's page) is Pings.
+ */
+export function voiceLineMisleading(agent: ValorantAgent, line: VoiceLine): boolean {
+  const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
+  const top = line.section[0];
+  const ownName = top !== undefined && words(top) !== "" && words(top) === words(agent.name);
+  return line.lineType === "spike" || ownName || line.section.some((s) => /\b(ping|pings|spotted)\b/i.test(s));
 }
 
 /** Credits line the core stores with an imported line (`voice_line_attribution`; `agent` is the speaker). */

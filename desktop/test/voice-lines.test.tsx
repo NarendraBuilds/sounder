@@ -438,6 +438,72 @@ describe("agent voice-line panel", () => {
     expect(h.calls("import_voice_lines").length).toBe(1);
   });
 
+  test("Cancel in the agent grid puts focus on the agent's card", async () => {
+    const h = await openPanel("jett", (h) => {
+      h.mock.state.holdVoiceLines = true;
+    });
+    await noticeAlreadyAccepted();
+    await actAsync(() => fireEvent.click(button("Add all 3 in Kills")));
+    await settle();
+    await actAsync(() => fireEvent.click(screen.getByRole("button", { name: "Back to agents" })));
+    await settle();
+    await press(screen.getByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(h.calls("cancel_voice_line_import").length).toBe(1);
+    expect(screen.queryByRole("progressbar") === null).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Jett voice lines/ }));
+  });
+
+  test("one download limit for every add; another agent's Cancel says it stops a single add too", async () => {
+    const h = await openPanel("sova", (h) => {
+      h.mock.state.holdVoiceLines = true;
+    });
+    await noticeAlreadyAccepted();
+    const sovaLine = mockAgentVoiceLines(mockAgents().find((a) => a.id === "sova")!).lines.find((l) => l.section[0] === "Agent Selection")!;
+    await actAsync(() => fireEvent.click(button(`Add “${sovaLine.name}”`)));
+    await settle();
+    expect(h.mock.state.heldVoiceLines).toBe(1);
+    await actAsync(() => fireEvent.click(screen.getByRole("button", { name: "Back to agents" })));
+    await actAsync(() => fireEvent.click(screen.getByRole("button", { name: /^Jett voice lines/ })));
+    await settle();
+    await actAsync(() => fireEvent.click(button("Add all 3 in Kills")));
+    await settle();
+    // Two downloads at a time across both calls (the core's shared limit), not two per call.
+    expect(h.mock.state.heldVoiceLines).toBe(2);
+    const progress = panel().querySelector<HTMLElement>(".vl-progress")!;
+    expect(progress.textContent).toContain("Cancel also stops 1 other line being added.");
+    const cancel = button("Cancel");
+    expect(cancel.getAttribute("aria-describedby")).toBe(within(progress).getByText(/Cancel also stops/).id);
+
+    await press(cancel);
+    await settle();
+    expect(screen.queryByRole("progressbar") === null).toBe(true);
+    expect(h.mock.state.clips.some((c) => c.provenance?.sourceUrl === sovaLine.audioUrl)).toBe(false);
+    expect(toasts().some((t) => t.level === "info" && t.message === `Stopped adding “${sovaLine.name}”`)).toBe(true);
+    expect(toasts().some((t) => t.message.startsWith("Stopped. Added 0 Jett voice lines"))).toBe(true);
+  });
+
+  test("a dropped connection during a bulk add fails each line with the reason; Reload clears them", async () => {
+    const h = await openPanel();
+    await noticeAlreadyAccepted();
+    h.mock.state.wikiFailure = "offline";
+    await actAsync(() => fireEvent.click(button("Add all 3 in Kills")));
+    await settle();
+    expect(newClips(h).length).toBe(0);
+    expect(toasts().some((t) => t.level === "warning" && t.message.startsWith("Added 0 Jett voice lines (3 failed). First problem: Couldn't reach the Valorant Wiki"))).toBe(true);
+    for (const l of KILLS) {
+      const retry = button(`Retry “${l.name}”`, group("Kills"));
+      const reason = document.getElementById(retry.getAttribute("aria-describedby")!)!;
+      expect(reason.textContent).toStartWith("Couldn't reach the Valorant Wiki");
+    }
+
+    h.mock.state.wikiFailure = null;
+    await press(button("Reload from the Valorant Wiki"));
+    await settle();
+    for (const l of KILLS) expect(button(`Add “${l.name}”`, group("Kills"))).toBeTruthy();
+    expect(within(group("Kills")).queryByText(/Couldn't reach the Valorant Wiki/) === null).toBe(true);
+  });
+
   test("progress events for another agent don't touch this panel", async () => {
     const h = await openPanel();
     await actAsync(() => h.mock.state.emit("app://voice-line-import", { agentId: "sova", result: { lineId: SELECTION.id, status: "imported", clipId: "c_other", error: null }, done: 1, total: 1 }));

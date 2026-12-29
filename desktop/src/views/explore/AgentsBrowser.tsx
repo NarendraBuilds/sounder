@@ -9,12 +9,21 @@ import { useData } from "../../store/data";
 import { useLibrary } from "../../store/library";
 import { run } from "../../store/run";
 import { useUi } from "../../store/ui";
-import { AgentVoiceLines, VoiceLineJobProgress } from "./AgentVoiceLines";
+import { useVoiceLineImports } from "../../store/voiceLines";
+import { AgentVoiceLines, VoiceLineJobProgress, focusLost } from "./AgentVoiceLines";
 
 /** Show the Library filtered to one agent's clips. */
 export function showAgentInLibrary(agentId: string): void {
   useLibrary.getState().setQuery({ facets: { category: ["valorant"], agent: [agentId] } });
   useUi.getState().setView("library");
+}
+
+/** Focus the card of `agentId` in `grid`. */
+function focusAgentCard(grid: HTMLElement | null, agentId: string): void {
+  const cards = grid?.querySelectorAll<HTMLElement>("[data-agent-id]") ?? [];
+  Array.from(cards)
+    .find((el) => el.dataset.agentId === agentId)
+    ?.focus();
 }
 
 function AgentCard({ agent, count, onOpen }: { agent: ValorantAgent; count: number; onOpen(): void }) {
@@ -71,11 +80,19 @@ export function AgentsBrowser() {
     if (open || !returnTo.current) return;
     const id = returnTo.current;
     returnTo.current = null;
-    const cards = gridRef.current?.querySelectorAll<HTMLElement>("[data-agent-id]") ?? [];
-    Array.from(cards)
-      .find((el) => el.dataset.agentId === id)
-      ?.focus();
+    focusAgentCard(gridRef.current, id);
   }, [open]);
+
+  // A bulk add ended (or was cancelled here) and the grid's Cancel button took the focus with it:
+  // put it on the card of the agent whose lines were being added.
+  const jobAgentId = useVoiceLineImports((s) => s.job?.agentId ?? null);
+  const lastJobAgentId = useRef(jobAgentId);
+  useEffect(() => {
+    const ended = lastJobAgentId.current;
+    lastJobAgentId.current = jobAgentId;
+    if (openId || jobAgentId || !ended || !focusLost()) return;
+    focusAgentCard(gridRef.current, ended);
+  }, [jobAgentId, openId]);
 
   if (open) {
     return (

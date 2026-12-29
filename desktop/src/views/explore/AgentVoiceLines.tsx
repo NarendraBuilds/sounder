@@ -96,7 +96,7 @@ function audioMime(lineId: string): string {
 }
 
 /** Focus was dropped (its element went away): nothing in the document has it. */
-function focusLost(): boolean {
+export function focusLost(): boolean {
   return !document.activeElement || document.activeElement === document.body;
 }
 
@@ -114,13 +114,24 @@ async function ensureNoticeAccepted(): Promise<boolean> {
 const NO_LINES: ReadonlySet<string> = new Set();
 const NO_FAILURES: Record<string, string> = {};
 
+/** Lines being added outside `job` (single adds, possibly of other agents). */
+export function otherPendingCount(pending: Record<string, ReadonlySet<string>>, job: VoiceLineJob | null): number {
+  let n = 0;
+  for (const [agentId, ids] of Object.entries(pending)) {
+    for (const id of ids) if (!(job && job.agentId === agentId && job.ids.has(id))) n += 1;
+  }
+  return n;
+}
+
 /**
  * The running bulk add (of any agent: Cancel stops every import), with Cancel, plus a polite,
  * throttled status for screen readers. The status element stays mounted so it is announced.
  */
 export function VoiceLineJobProgress() {
   const job = useVoiceLineImports((s) => s.job);
+  const others = useVoiceLineImports((s) => otherPendingCount(s.pending, s.job));
   const done = job?.finished.size ?? 0;
+  const noteId = useId();
   return (
     <>
       {job && (
@@ -129,10 +140,16 @@ export function VoiceLineJobProgress() {
           <span>
             {job.cancelling ? "Cancelling…" : `Adding ${job.label}:`} {done} of {job.ids.size}
           </span>
+          {others > 0 && !job.cancelling && (
+            <span className="hint" id={noteId}>
+              Cancel also stops {plural(others, "other line")} being added.
+            </span>
+          )}
           <button
             type="button"
             className="btn btn-sm"
             aria-disabled={job.cancelling || undefined}
+            aria-describedby={others > 0 && !job.cancelling ? noteId : undefined}
             onClick={() => {
               if (!job.cancelling) cancelVoiceLineAdds();
             }}

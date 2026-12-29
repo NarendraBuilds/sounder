@@ -105,7 +105,7 @@ pub(super) fn voice_line_patch(agent: &ValorantAgent, line: &VoiceLine) -> ClipP
     for facet in REPLACED_FACETS {
         tags.entry(*facet).or_default();
     }
-    let misleading = voice_line_misleading(line).then_some(true);
+    let misleading = voice_line_misleading(agent, line).then_some(true);
     ClipPatch { transcript: line.transcript.clone(), tags: Some(tags), misleading, ..ClipPatch::default() }
 }
 

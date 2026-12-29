@@ -64,7 +64,7 @@ async fn myinstants_instant_page_downloads() {
 
 #[tokio::test]
 #[ignore = "network"]
-async fn valorant_wiki_voice_lines_for_jett_kayo_and_reyna() {
+async fn valorant_wiki_voice_lines_for_jett_kayo_reyna_and_killjoy() {
     let dirs = Dirs::new();
     let svc = live_service(&dirs);
     let agents = ContentService::bundled_agents();
@@ -97,7 +97,20 @@ async fn valorant_wiki_voice_lines_for_jett_kayo_and_reyna() {
         urls.sort_unstable();
         urls.dedup();
         assert_eq!(urls.len(), lines.len(), "{id}: every file once");
+        if id == "kay-o" {
+            // NULL/cmd's "Enemy Downed"/"Enemy Rebooted" lines are heard by the enemy team.
+            assert!(with_type("ultimate-enemy") > 1, "kay-o: {} ultimate-enemy lines", with_type("ultimate-enemy"));
+        }
     }
+    // Killjoy's Pings section is titled "Killjoy": its ping lines are flagged misleading.
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let killjoy = agents.iter().find(|a| a.id == "killjoy").expect("killjoy");
+    let page = svc.agent_voice_lines(killjoy, false).await.unwrap_or_else(|e| panic!("killjoy: {e}"));
+    let flagged: Vec<&str> = page.lines.iter().filter(|l| sounder_content::voice_line_misleading(killjoy, l)).map(|l| l.id.as_str()).collect();
+    let pings: Vec<&str> = page.lines.iter().filter(|l| l.section.first().is_some_and(|s| s == "Killjoy")).map(|l| l.id.as_str()).collect();
+    eprintln!("killjoy: {} lines, {} misleading, {} under \"Killjoy\": {pings:?}", page.lines.len(), flagged.len(), pings.len());
+    assert!(pings.contains(&"KilljoyPing1.mp3") && pings.len() < 40, "{pings:?}");
+    assert!(pings.iter().all(|id| flagged.contains(id)), "{flagged:?}");
     // One preview: the CDN serves the URL without its cache-buster as audio.
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     let jett = agents.iter().find(|a| a.id == "jett").expect("jett");

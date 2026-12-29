@@ -122,11 +122,18 @@ fn speaker<'a>(agent: &'a ValorantAgent, line: &VoiceLine) -> &'a ValorantAgent 
         .unwrap_or(agent)
 }
 
-/// Should an imported line carry the fair-play `misleading` flag (PRD §8.2)? Spike lines
-/// ("Spike planted", "Spike spotted A") and ping/"spotted" callouts sound like real game
-/// information to teammates.
-pub fn voice_line_misleading(line: &VoiceLine) -> bool {
+/// Should an imported line of `agent`'s page carry the fair-play `misleading` flag (PRD §8.2)?
+/// Spike lines ("Spike planted", "Spike spotted A") and ping/"spotted" callouts sound like real
+/// game information to teammates. Killjoy's page names its Pings section after her ("Killjoy"),
+/// so a top-level heading that is the agent's own name counts as Pings.
+pub fn voice_line_misleading(agent: &ValorantAgent, line: &VoiceLine) -> bool {
+    let own_name = |heading: &String| {
+        let w = extract::words(heading);
+        !w.is_empty()
+            && (w == extract::words(&agent.name) || wiki_agent_title(&agent.id, &agent.name).is_some_and(|t| w == extract::words(&t)))
+    };
     line.line_type.as_deref() == Some("spike")
+        || line.section.first().is_some_and(own_name)
         || line.section.iter().any(|s| extract::words(s).iter().any(|w| matches!(w.as_str(), "ping" | "pings" | "spotted")))
 }
 
@@ -528,12 +535,31 @@ mod tests {
 
     #[test]
     fn spike_and_ping_lines_are_misleading() {
-        assert!(voice_line_misleading(&line_at("A.mp3", &["Spike", "Planted"], Some("spike"))));
-        assert!(voice_line_misleading(&line_at("B.mp3", &["Pings", "Enemy spotted"], None)));
-        assert!(voice_line_misleading(&line_at("C.mp3", &["Radio", "Spotted"], None)));
-        assert!(!voice_line_misleading(&line_at("D.mp3", &["Kill", "Headshot"], Some("kill"))));
-        assert!(!voice_line_misleading(&line_at("E.mp3", &["Abilities", "Gale Force", "Ally Cast"], Some("ultimate"))));
-        assert!(!voice_line_misleading(&line_at("F.mp3", &["Shopping"], None)));
+        let jett = agent("jett", "Jett");
+        assert!(voice_line_misleading(&jett, &line_at("A.mp3", &["Spike", "Planted"], Some("spike"))));
+        assert!(voice_line_misleading(&jett, &line_at("B.mp3", &["Pings", "Enemy spotted"], None)));
+        assert!(voice_line_misleading(&jett, &line_at("C.mp3", &["Radio", "Spotted"], None)));
+        assert!(!voice_line_misleading(&jett, &line_at("D.mp3", &["Kill", "Headshot"], Some("kill"))));
+        assert!(!voice_line_misleading(&jett, &line_at("E.mp3", &["Abilities", "Gale Force", "Ally Cast"], Some("ultimate"))));
+        assert!(!voice_line_misleading(&jett, &line_at("F.mp3", &["Shopping"], None)));
+    }
+
+    /// Killjoy's page titles its Pings section "Killjoy"; KAY/O's would be "KAYO".
+    #[test]
+    fn a_section_named_after_the_agent_is_her_pings() {
+        let killjoy = agent("killjoy", "Killjoy");
+        for (file, sub) in [("KilljoyPing1.mp3", "Ping"), ("KilljoyOnMyMark1.mp3", "On my mark"), ("KilljoyWatching1.mp3", "Watching"), ("KilljoyPingCaution1.mp3", "Caution")] {
+            assert!(voice_line_misleading(&killjoy, &line_at(file, &["Killjoy", sub], None)), "{file}");
+        }
+        assert!(voice_line_misleading(&killjoy, &line_at("KilljoyPing3.mp3", &["Killjoy"], None)));
+        let kayo = agent("kay-o", "KAY/O");
+        assert!(voice_line_misleading(&kayo, &line_at("KAYOPing1.mp3", &["KAYO", "Watching"], None)));
+        assert!(voice_line_misleading(&kayo, &line_at("KAYOPing2.mp3", &["KAY/O"], None)));
+        // Another agent's name, or the agent's name below the top level (an interaction), isn't Pings.
+        assert!(!voice_line_misleading(&killjoy, &line_at("JettX.mp3", &["Jett", "Watching"], None)));
+        assert!(!voice_line_misleading(&agent("jett", "Jett"), &line_at("JettY.mp3", &["Killjoy", "Watching"], None)));
+        assert!(!voice_line_misleading(&killjoy, &line_at("RazeAllyKilljoyChat.mp3", &["Agent-specific interactions", "Killjoy"], Some("agent-interaction"))));
+        assert!(!voice_line_misleading(&killjoy, &line_at("KilljoyKill.mp3", &["Kill"], Some("kill"))));
     }
 
     #[test]
