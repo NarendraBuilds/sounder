@@ -696,6 +696,43 @@ mod tests {
         assert_eq!(ex.lines.len(), 1);
     }
 
+    /// Broken or vandalised markup (unclosed or deeply nested elements, stray end tags, many
+    /// audio buttons in one huge container) stays fast.
+    fn hostile_pages(scale: usize) -> Vec<String> {
+        let audio = |i: usize| format!("<audio data-src=\"{PREFIX}images/a/ab/H{i}.mp3\"></audio>");
+        vec![
+            "<b>".repeat(6 * scale) + &"</i>".repeat(6 * scale),
+            "<span>".repeat(2 * scale) + &(0..scale / 3).map(|i| format!("<li>{}x", audio(i))).collect::<String>(),
+            "<span>".repeat(3 * scale / 2) + &(0..scale / 5).map(|i| format!("{} y ", audio(i))).collect::<String>(),
+            "<blockquote>".repeat(scale / 5) + &audio(0) + " z",
+            format!("<ul><li>{}</li></ul>", (0..scale / 5).map(audio).collect::<String>()),
+            "<h2>".repeat(scale) + &audio(0),
+        ]
+    }
+
+    #[test]
+    fn hostile_pages_stay_fast() {
+        let started = std::time::Instant::now();
+        for html in hostile_pages(20_000) {
+            let ex = extract(&html);
+            assert!(ex.lines.len() <= ex.audio_elements);
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(15), "{:?}", started.elapsed());
+    }
+
+    /// The reviewer's payload sizes (about 4 MB each): `cargo test --release -p sounder-content
+    /// hostile_pages_at_full_size -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "slow in debug builds"]
+    fn hostile_pages_at_full_size() {
+        for (i, html) in hostile_pages(100_000).into_iter().enumerate() {
+            let started = std::time::Instant::now();
+            let ex = extract(&html);
+            eprintln!("payload {i}: {} KB, {} lines, {:?}", html.len() / 1024, ex.lines.len(), started.elapsed());
+            assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        }
+    }
+
     #[test]
     fn camel_case_file_titles() {
         assert_eq!(split_camel("JettUpdraftCast1"), "Jett Updraft Cast 1");

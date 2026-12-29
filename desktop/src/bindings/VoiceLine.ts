@@ -37,6 +37,11 @@ filePageUrl: string | null,
  */
 take: number | null, 
 /**
+ * Agent id of the speaker when it isn't the page's agent (another agent's reply in an
+ * interaction, e.g. `BrimstoneAllyKAYOChat.mp3` on KAY/O's page is `brimstone`).
+ */
+speakerId: string | null, 
+/**
  * Library clip imported from this audio URL, if any ("Added").
  */
 clipId: string | null, };

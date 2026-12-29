@@ -1,6 +1,7 @@
 # Sounder source registry (PRD §7.3). Bundled into the app; a remote feed (same schema, JSON or
 # YAML) can override any entry by id, e.g. `sources: [{id: tiktok, enabled: false}]` switches a
-# source off without an app update.
+# source off without an app update. Release builds don't configure a remote feed yet
+# (`remote_feed_url: None` in desktop/src-tauri/src/setup.rs): there, changing an entry needs a release.
 #
 # mode:    api | urlImport | reference | unsupported
 # license: the license class clips imported from the source get
@@ -266,8 +267,9 @@ sources:
       api.php?action=parse&page=<Agent>/Quotes, because article pages answer bots with HTTP 403),
       previews them and adds the chosen ones from static.wikia.nocookie.net/valorant/ (two downloads
       at a time), tagged with agent, role, line type and language. Single files can still be
-      imported by their static.wikia.nocookie.net link. Set enabled: false in the remote feed to
-      switch voice lines off.
+      imported by their static.wikia.nocookie.net link. Kill-switch: enabled: false (here, or in
+      a remote feed when one is configured) stops listing, previews and imports. Release builds
+      ship without a remote feed, so switching it off for installed apps needs an app update.
     defaultTags:
       category: [valorant]
 

@@ -29,6 +29,8 @@ use crate::platform::tests::FakePlatform;
 
 /// Line ids of the invented page, in order.
 const LINES: [&str; 4] = ["InventedSelect.wav", "InventedKill.wav", "InventedKill2.wav", "InventedKill3.wav"];
+/// The page's last line, under Spike → Planted.
+const SPIKE_LINE: &str = "InventedSpikePlanted.wav";
 
 /// A half-second 16-bit mono 440 Hz tone as a WAV file.
 fn tone_wav() -> Vec<u8> {
@@ -64,11 +66,14 @@ fn quotes_answer(audio_base: &str) -> String {
         "<h2><span class=\"mw-headline\" id=\"Agent_Selected\">Agent Selected</span></h2><ul><li>{} \"An invented select line.\"</li></ul>\
          <h2><span class=\"mw-headline\" id=\"Kill\">Kill</span></h2><ul>\
          <li>{} \"Sage, this invented kill line names another agent.\"</li>\
-         <li>{} \"A second invented kill line.\"</li><li>{} \"A third invented kill line.\"</li></ul>",
+         <li>{} \"A second invented kill line.\"</li><li>{} \"A third invented kill line.\"</li></ul>\
+         <h2><span class=\"mw-headline\" id=\"Spike\">Spike</span></h2><h3><span class=\"mw-headline\" id=\"Planted\">Planted</span></h3>\
+         <ul><li>{} \"An invented spike line.\"</li></ul>",
         button(audio_base, LINES[0]),
         button(audio_base, LINES[1]),
         button(audio_base, LINES[2]),
         button(audio_base, LINES[3]),
+        button(audio_base, SPIKE_LINE),
     );
     serde_json::json!({"parse": {"title": "Jett/Quotes", "text": html, "sections": []}}).to_string()
 }
@@ -249,7 +254,7 @@ async fn lines_are_imported_with_tags_and_skipped_once_in_the_library() {
 
     let page = f.core.agent_voice_lines("jett", false).await.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(page.agent_name, "Jett");
-    assert_eq!(page.lines.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), LINES);
+    assert_eq!(page.lines.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), [&LINES[..], &[SPIKE_LINE]].concat());
     assert!(page.lines.iter().all(|l| l.clip_id.is_none()));
     assert!(page.rights_notice.contains("Personal use only"));
 
@@ -257,8 +262,14 @@ async fn lines_are_imported_with_tags_and_skipped_once_in_the_library() {
     let bytes = f.core.voice_line_audio("jett", LINES[1]).await.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(bytes, tone_wav());
 
+    let changes = Arc::new(AtomicUsize::new(0));
+    let counter = changes.clone();
+    f.core.library().on_change(Box::new(move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
     let summary = import(&f, &[LINES[1]]).await;
     assert_eq!((summary.imported, summary.skipped, summary.failed, summary.cancelled), (1, 0, 0, false));
+    assert_eq!(changes.load(Ordering::SeqCst), 1, "one library write per line");
     let result = &summary.results[0];
     assert_eq!((result.line_id.as_str(), result.status), (LINES[1], VoiceLineStatus::Imported));
     let clip_id = result.clip_id.clone().unwrap_or_default();
@@ -271,7 +282,7 @@ async fn lines_are_imported_with_tags_and_skipped_once_in_the_library() {
     assert_eq!(tags(Facet::Role), ["duelist"]);
     assert_eq!(tags(Facet::LineType), ["kill"]);
     assert_eq!(tags(Facet::Language), ["en"]);
-    assert!(!clip.misleading);
+    assert!(!clip.misleading, "a kill line isn't a game callout");
     let provenance = clip.provenance.clone().unwrap_or_else(|| panic!("provenance"));
     assert_eq!(provenance.source_id, "valorant-wiki");
     assert_eq!(provenance.source_url, Some(server.url("/valorant/images/a/ab/InventedKill.wav/revision/latest")));
@@ -302,6 +313,22 @@ async fn lines_are_imported_with_tags_and_skipped_once_in_the_library() {
     assert_eq!(f.core.library().all_clips().unwrap_or_default().len(), 2);
     let tagged = f.core.library().all_clips().unwrap_or_default().into_iter().find(|c| c.id != clip_id).unwrap_or_else(|| panic!());
     assert_eq!(tagged.tags.get(&Facet::LineType).cloned().unwrap_or_default(), ["select-lock-in"]);
+
+    // Spike lines sound like real game callouts: flagged misleading (PRD §8.2).
+    let summary = import(&f, &[SPIKE_LINE]).await;
+    assert_eq!(summary.imported, 1, "{summary:?}");
+    let spike = f.core.library().get_clip(summary.results[0].clip_id.as_deref().unwrap_or_default()).ok().flatten();
+    let spike = spike.unwrap_or_else(|| panic!("spike clip"));
+    assert!(spike.misleading);
+    assert_eq!(spike.tags.get(&Facet::LineType).cloned().unwrap_or_default(), ["spike"]);
+
+    // A line whose clip was deleted since is imported again.
+    f.core.library().delete_clips(std::slice::from_ref(&clip_id)).unwrap_or_else(|e| panic!("{e}"));
+    let summary = import(&f, &[LINES[1]]).await;
+    assert_eq!((summary.imported, summary.skipped), (1, 0), "{summary:?}");
+    assert_ne!(summary.results[0].clip_id.as_deref(), Some(clip_id.as_str()));
+    let summary = import(&f, &[LINES[1]]).await;
+    assert_eq!(summary.skipped, 1, "and then skipped: {summary:?}");
 
     // Bad requests.
     assert!(matches!(f.core.import_voice_lines("jett", vec![]).await, Err(CoreError::Invalid(_))));

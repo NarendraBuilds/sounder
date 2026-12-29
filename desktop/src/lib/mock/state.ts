@@ -118,6 +118,8 @@ export class MockState {
   wikiFailure: WikiFailure | null = null;
   /** Hold voice-line downloads until {@link releaseVoiceLines} or a cancel (tests). */
   holdVoiceLines = false;
+  /** Voice-line downloads that fail, by line id → error message (tests; the core's `failed` results). */
+  voiceLineFailures = new Map<string, string>();
   /** Bumped by `cancel_voice_line_import`. */
   voiceLineCancel = 0;
   private voiceLineWaiters: (() => void)[] = [];

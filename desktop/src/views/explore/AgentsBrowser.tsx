@@ -9,7 +9,7 @@ import { useData } from "../../store/data";
 import { useLibrary } from "../../store/library";
 import { run } from "../../store/run";
 import { useUi } from "../../store/ui";
-import { AgentVoiceLines } from "./AgentVoiceLines";
+import { AgentVoiceLines, VoiceLineJobProgress } from "./AgentVoiceLines";
 
 /** Show the Library filtered to one agent's clips. */
 export function showAgentInLibrary(agentId: string): void {
@@ -95,6 +95,7 @@ export function AgentsBrowser() {
   return (
     <div className="agents" ref={gridRef}>
       <p className="hint">Pick an agent to browse, preview and add their voice lines from the Valorant Wiki.</p>
+      <VoiceLineJobProgress />
       {groupAgentsByRole(agents).map((g) => (
         <section key={g.role} aria-label={`${g.label} agents`}>
           <h3>

@@ -242,6 +242,43 @@ fn auto_tags_memes_and_valorant() {
 }
 
 #[test]
+fn a_finishing_patch_is_applied_before_the_single_write() {
+    let t = open();
+    let changes = std::sync::Arc::new(std::sync::Mutex::new(0usize));
+    let counter = changes.clone();
+    t.on_change(Box::new(move |_| *counter.lock().unwrap() += 1));
+    let src = t.dir.path().join("line.wav");
+    write_wav(&src, &sine(265.0, 800, 48_000, 0.3), 48_000, 1);
+    // The auto-tagger would add sage (named in the line) next to the given jett.
+    let mut opts =
+        ImportOptions { name: Some("Sage, an invented line".into()), source_id: "valorant-wiki".into(), ..ImportOptions::default() };
+    opts.tags.insert(Facet::Agent, vec!["jett".into()]);
+    let mut fixed = std::collections::BTreeMap::new();
+    fixed.insert(Facet::Agent, vec!["jett".to_owned()]);
+    fixed.insert(Facet::Role, vec!["duelist".to_owned()]);
+    fixed.insert(Facet::LineType, vec!["spike".to_owned()]);
+    fixed.insert(Facet::MemeType, Vec::new());
+    let finish = sounder_model::ClipPatch {
+        tags: Some(fixed),
+        transcript: Some(" Sage, an invented line. ".into()),
+        misleading: Some(true),
+        name: Some("ignored".into()),
+        ..Default::default()
+    };
+    let clip = expect_clip(t.import_file_with_patch(&src, &opts, &finish));
+    assert_eq!(clip.tags.get(&Facet::Agent), Some(&vec!["jett".to_owned()]), "{:?}", clip.tags);
+    assert_eq!(clip.tags.get(&Facet::Role), Some(&vec!["duelist".to_owned()]));
+    assert_eq!(clip.tags.get(&Facet::LineType), Some(&vec!["spike".to_owned()]));
+    assert_eq!(clip.tags.get(&Facet::Category), Some(&vec!["valorant".to_owned()]), "unlisted facets keep the auto-tags");
+    assert!(!clip.tags.contains_key(&Facet::MemeType));
+    assert_eq!(clip.transcript.as_deref(), Some("Sage, an invented line."));
+    assert!(clip.misleading);
+    assert_eq!(clip.name, "Sage, an invented line", "only metadata fields are applied");
+    assert_eq!(t.get_clip(&clip.id).unwrap().as_ref(), Some(&clip));
+    assert_eq!(*changes.lock().unwrap(), 1, "one write");
+}
+
+#[test]
 fn duplicate_audio_is_imported_with_a_warning() {
     let t = open();
     let samples = sine(410.0, 600, 48_000, 0.3);

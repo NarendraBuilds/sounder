@@ -2,22 +2,24 @@
  * One agent's Valorant Wiki voice lines inside Explore → Agents: lines grouped by wiki section,
  * previews played from the core's bytes (blob URL), and one-click, per-section or bulk adds with
  * progress and Cancel. Imports are tagged by the core (agent, role, line type, language) and keep
- * the personal-use provenance and attribution.
+ * the personal-use provenance and attribution. Adds in progress live in `store/voiceLines`, so they
+ * survive leaving the panel.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { AgentVoiceLines as VoiceLinePage, ValorantAgent, VoiceLine, VoiceLineImportSummary, VoiceLineResult } from "../../bindings";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { AgentVoiceLines as VoiceLinePage, ValorantAgent, VoiceLine, VoiceLineResult } from "../../bindings";
 import { Badge } from "../../components/controls";
 import { Icon } from "../../components/Icon";
 import { api, on } from "../../lib/api";
-import { facetValue } from "../../lib/facets";
 import { plural, titleCase } from "../../lib/format";
 import { openExternal } from "../../lib/platform";
 import { useApp } from "../../store/app";
+import { useData } from "../../store/data";
 import { confirmDialog } from "../../store/dialogs";
 import { useLibrary } from "../../store/library";
 import { errorText } from "../../store/run";
 import { toast } from "../../store/toasts";
 import { useUi } from "../../store/ui";
+import { addVoiceLines, cancelVoiceLineAdds, useVoiceLineImports, type VoiceLineJob } from "../../store/voiceLines";
 
 /** Shown once, before the first add (then remembered in `settings.ui.valorantLinesNoticeAccepted`). */
 export const VOICE_LINES_NOTICE =
@@ -67,6 +69,24 @@ export function lineMatches(line: VoiceLine, needle: string, lineTypeLabel: stri
     .every((word) => hay.includes(word));
 }
 
+/**
+ * Text of the screen-reader status for a bulk add. It only changes at the start, every tenth of
+ * the job and on Cancel, so a long add isn't re-read after every line.
+ */
+export function jobAnnouncement(job: VoiceLineJob | null): string {
+  if (!job) return "";
+  if (job.cancelling) return "Cancelling…";
+  const total = job.ids.size;
+  const tenth = total ? Math.floor((job.finished.size * 10) / total) : 0;
+  return tenth === 0 ? `Adding ${job.label}: ${plural(total, "line")}` : `Adding ${job.label}: ${tenth * 10}% done`;
+}
+
+/** Toolbar "Add all" text: what is left to add among the visible lines. */
+export function addAllLabel(visible: number, remaining: number, adding: boolean): string {
+  if (remaining > 0 || visible === 0) return `Add all ${remaining}`;
+  return adding ? "Adding…" : "All added";
+}
+
 function audioMime(lineId: string): string {
   const ext = lineId.split(".").pop()?.toLowerCase();
   if (ext === "mp3") return "audio/mpeg";
@@ -75,12 +95,9 @@ function audioMime(lineId: string): string {
   return "";
 }
 
-/** A running multi-line add. */
-interface Job {
-  label: string;
-  ids: Set<string>;
-  finished: Set<string>;
-  cancelling: boolean;
+/** Focus was dropped (its element went away): nothing in the document has it. */
+function focusLost(): boolean {
+  return !document.activeElement || document.activeElement === document.body;
 }
 
 /** Ask for the one-time personal-use notice; `true` when it is (or was already) accepted. */
@@ -94,13 +111,122 @@ async function ensureNoticeAccepted(): Promise<boolean> {
   return true;
 }
 
-function summaryMessage(agentName: string, s: VoiceLineImportSummary): string {
-  const parts = [`Added ${plural(s.imported, `${agentName} voice line`)}`];
-  if (s.skipped) parts.push(`${s.skipped} already in your library`);
-  if (s.failed) parts.push(`${s.failed} failed`);
-  const text = parts.length > 1 ? `${parts[0]} (${parts.slice(1).join(", ")})` : parts[0]!;
-  return s.cancelled ? `Stopped. ${text}` : text;
+const NO_LINES: ReadonlySet<string> = new Set();
+const NO_FAILURES: Record<string, string> = {};
+
+/**
+ * The running bulk add (of any agent: Cancel stops every import), with Cancel, plus a polite,
+ * throttled status for screen readers. The status element stays mounted so it is announced.
+ */
+export function VoiceLineJobProgress() {
+  const job = useVoiceLineImports((s) => s.job);
+  const done = job?.finished.size ?? 0;
+  return (
+    <>
+      {job && (
+        <div className="vl-progress card">
+          <progress aria-label="Adding voice lines" value={done} max={job.ids.size} />
+          <span>
+            {job.cancelling ? "Cancelling…" : `Adding ${job.label}:`} {done} of {job.ids.size}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-disabled={job.cancelling || undefined}
+            onClick={() => {
+              if (!job.cancelling) cancelVoiceLineAdds();
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+      <p className="sr-only" role="status">
+        {jobAnnouncement(job)}
+      </p>
+    </>
+  );
 }
+
+interface LineType {
+  label: string;
+  emoji: string | null;
+}
+
+interface RowProps {
+  line: VoiceLine;
+  type: LineType | null;
+  /** Name of the agent speaking when it isn't the panel's agent (an interaction reply). */
+  speaker: string | null;
+  isAdded: boolean;
+  isPending: boolean;
+  isPlaying: boolean;
+  isLoading: boolean;
+  /** Why the last add failed. */
+  error: string | undefined;
+  /** Another add (a bulk job) is running. */
+  blocked: boolean;
+  onPreview(line: VoiceLine): void;
+  onAdd(line: VoiceLine): void;
+}
+
+/** One line: preview, text, type, failure reason and Add / Adding… / Retry / Added (always one focusable button). */
+const VoiceLineRow = memo(function VoiceLineRow({ line, type, speaker, isAdded, isPending, isPlaying, isLoading, error, blocked, onPreview, onAdd }: RowProps) {
+  const errorId = useId();
+  const showError = Boolean(error) && !isAdded;
+  const inactive = isAdded || isPending || blocked;
+  return (
+    <li className={`vl-line${isAdded ? " added" : ""}`}>
+      <button
+        type="button"
+        className={`icon-btn${isPlaying ? " on" : ""}`}
+        aria-label={`Preview “${line.name}”`}
+        aria-pressed={isPlaying || isLoading}
+        onClick={() => onPreview(line)}
+      >
+        <Icon name={isPlaying || isLoading ? "stop" : "play"} size={14} />
+      </button>
+      <span className={`vl-text${line.transcript ? "" : " untranscribed"}`}>
+        {line.transcript ? `“${line.transcript}”` : line.name}
+        {line.take && <span className="hint"> · take {line.take}</span>}
+        {speaker && <span className="hint"> · spoken by {speaker}</span>}
+      </span>
+      {type && (
+        <span className="chip static chip-sm vl-type">
+          {type.emoji && <span aria-hidden="true">{type.emoji} </span>}
+          {type.label}
+        </span>
+      )}
+      {showError && (
+        <span className="field-error vl-error" id={errorId}>
+          {error}
+        </span>
+      )}
+      <button
+        type="button"
+        className={isAdded ? "vl-added" : "btn btn-sm"}
+        aria-disabled={inactive || undefined}
+        aria-label={isAdded ? `Added “${line.name}”` : isPending ? `Adding “${line.name}”` : showError ? `Retry “${line.name}”` : `Add “${line.name}”`}
+        aria-describedby={showError ? errorId : undefined}
+        onClick={() => {
+          if (!inactive) onAdd(line);
+        }}
+      >
+        {isAdded ? (
+          <>
+            <Icon name="check" size={14} /> Added
+          </>
+        ) : isPending ? (
+          "Adding…"
+        ) : showError ? (
+          "Retry"
+        ) : (
+          "Add"
+        )}
+      </button>
+    </li>
+  );
+});
 
 interface Props {
   agent: ValorantAgent;
@@ -116,18 +242,21 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
   const taxonomy = useLibrary((s) => s.taxonomy);
   const version = useApp((s) => s.state?.libraryVersion);
   const setExploreTab = useUi((s) => s.setExploreTab);
+  const pending = useVoiceLineImports((s) => s.pending[agent.id] ?? NO_LINES);
+  const failed = useVoiceLineImports((s) => s.failed[agent.id] ?? NO_FAILURES);
+  const job = useVoiceLineImports((s) => s.job);
   const [page, setPage] = useState<VoiceLinePage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [added, setAdded] = useState<Record<string, string>>({});
-  const [pending, setPending] = useState<Set<string>>(new Set());
-  const [failed, setFailed] = useState<Record<string, string>>({});
-  const [job, setJob] = useState<Job | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const [loadingPreview, setLoadingPreview] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const addAllRef = useRef<HTMLButtonElement>(null);
+  /** The button that started this panel's bulk add (focus goes back there when it ends). */
+  const jobOrigin = useRef<HTMLElement | null>(null);
   const loadedVersion = useRef<number | undefined>(undefined);
   const audio = useRef<{ el: HTMLAudioElement; url: string } | null>(null);
   const previewSeq = useRef(0);
@@ -142,18 +271,20 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
   const load = useCallback(
     async (refresh: boolean) => {
       setLoading(true);
-      setError(null);
       loadedVersion.current = useApp.getState().state?.libraryVersion;
       try {
         const p = await api.getAgentVoiceLines(agent.id, refresh);
         setPage(p);
+        setError(null);
         syncAdded(p);
-        setFailed({});
+        if (refresh) useVoiceLineImports.getState().clearFailed(agent.id);
       } catch (e) {
+        // A failed reload keeps the list already shown; the error shows above it.
         setError(errorText(e));
       } finally {
         setLoading(false);
       }
+      if (focusLost()) headingRef.current?.focus();
     },
     [agent.id, syncAdded],
   );
@@ -179,35 +310,17 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
     };
   }, [agent.id, busy, page, syncAdded, version]);
 
-  const applyResult = useCallback((r: VoiceLineResult) => {
-    setPending((prev) => {
-      if (!prev.has(r.lineId)) return prev;
-      const next = new Set(prev);
-      next.delete(r.lineId);
-      return next;
-    });
-    if (r.clipId && (r.status === "imported" || r.status === "skipped")) {
-      const clipId = r.clipId;
-      setAdded((prev) => ({ ...prev, [r.lineId]: clipId }));
-    }
-    setFailed((prev) => {
-      if (r.status === "failed") return { ...prev, [r.lineId]: r.error ?? "Couldn't add this line" };
-      if (!(r.lineId in prev)) return prev;
-      const next = { ...prev };
-      delete next[r.lineId];
-      return next;
-    });
-    setJob((j) => {
-      if (!j || !j.ids.has(r.lineId) || j.finished.has(r.lineId)) return j;
-      return { ...j, finished: new Set(j.finished).add(r.lineId) };
-    });
+  const markAdded = useCallback((r: VoiceLineResult) => {
+    if (!r.clipId || (r.status !== "imported" && r.status !== "skipped")) return;
+    const clipId = r.clipId;
+    setAdded((prev) => (prev[r.lineId] === clipId ? prev : { ...prev, [r.lineId]: clipId }));
   }, []);
 
   useEffect(() => {
     let off: (() => void) | null = null;
     let live = true;
     void on("app://voice-line-import", (p) => {
-      if (p.agentId === agent.id) applyResult(p.result);
+      if (p.agentId === agent.id) markAdded(p.result);
     }).then((unlisten) => {
       if (live) off = unlisten;
       else unlisten();
@@ -216,7 +329,19 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
       live = false;
       off?.();
     };
-  }, [agent.id, applyResult]);
+  }, [agent.id, markAdded]);
+
+  // A bulk add ended (or was cancelled) and its Cancel button took the focus with it.
+  const hasJob = job !== null;
+  const hadJob = useRef(hasJob);
+  useEffect(() => {
+    if (hasJob === hadJob.current) return;
+    hadJob.current = hasJob;
+    if (hasJob || !focusLost()) return;
+    const origin = jobOrigin.current;
+    jobOrigin.current = null;
+    (origin?.isConnected ? origin : (addAllRef.current ?? headingRef.current))?.focus();
+  }, [hasJob]);
 
   // ---------------------------------------------------------------- preview
 
@@ -263,63 +388,76 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
 
   // ---------------------------------------------------------------- adding
 
-  const addLines = async (lines: readonly VoiceLine[], label: string, bulk: boolean) => {
+  const addLines = async (lines: readonly VoiceLine[], label: string, bulk: boolean, origin: HTMLElement | null = null) => {
     const todo = lines.filter((l) => !added[l.id] && !pending.has(l.id)).map((l) => l.id);
     if (todo.length === 0 || !(await ensureNoticeAccepted())) return;
-    setPending((prev) => new Set([...prev, ...todo]));
-    if (bulk) setJob({ label, ids: new Set(todo), finished: new Set(), cancelling: false });
-    let summary: VoiceLineImportSummary;
-    try {
-      summary = await api.importVoiceLines(agent.id, todo);
-    } catch (e) {
-      setPending((prev) => new Set([...prev].filter((id) => !todo.includes(id))));
-      setJob(null);
-      toast("error", `Couldn't add ${label}: ${errorText(e)}`);
-      return;
-    }
-    for (const r of summary.results) applyResult(r);
-    setPending((prev) => new Set([...prev].filter((id) => !todo.includes(id))));
-    setJob(null);
-    if (bulk) {
-      toast(summary.failed ? "warning" : summary.cancelled ? "info" : "success", summaryMessage(agent.name, summary));
-    } else if (summary.failed) {
-      const r = summary.results.find((x) => x.status === "failed");
-      toast("error", `Couldn't add “${lines[0]?.name ?? label}”: ${r?.error ?? "unknown error"}`);
-    }
+    if (bulk) jobOrigin.current = origin;
+    const summary = await addVoiceLines({ agentId: agent.id, agentName: agent.name, ids: todo, label, bulk });
+    for (const r of summary?.results ?? []) markAdded(r);
   };
 
-  const cancel = () => {
-    setJob((j) => (j ? { ...j, cancelling: true } : j));
-    void api.cancelVoiceLineImport().catch((e: unknown) => toast("error", `Couldn't cancel: ${errorText(e)}`));
-  };
+  // Rows are memoized: hand them stable callbacks that call the latest closures.
+  const latest = useRef({ preview, addLines });
+  latest.current = { preview, addLines };
+  const onPreview = useCallback((line: VoiceLine) => void latest.current.preview(line), []);
+  const onAdd = useCallback((line: VoiceLine) => void latest.current.addLines([line], line.name, false), []);
 
   // ---------------------------------------------------------------- derived
 
-  const typeLabel = useCallback(
-    (id: string | null) => {
-      if (!id) return "";
-      return facetValue(taxonomy, "lineType", id)?.label ?? titleCase(id);
-    },
+  // Keyed on the facet's values, not the taxonomy object (refetched after every library change).
+  const typeKey = useMemo(
+    () =>
+      (taxonomy.find((d) => d.facet === "lineType")?.values ?? [])
+        .map((v) => `${v.id}\t${v.label}\t${v.emoji ?? ""}`)
+        .join("\n"),
     [taxonomy],
   );
-  const typeEmoji = (id: string | null) => (id ? facetValue(taxonomy, "lineType", id)?.emoji ?? null : null);
+  const types = useMemo(() => {
+    const out = new Map<string, LineType>();
+    for (const row of typeKey.split("\n")) {
+      const [id, label, emoji] = row.split("\t");
+      if (id && label) out.set(id, { label, emoji: emoji || null });
+    }
+    return out;
+  }, [typeKey]);
+  // Same object per id on every render, so memoized rows don't re-render for a fallback label.
+  const lineType = useCallback(
+    (id: string | null): LineType | null => {
+      if (!id) return null;
+      let t = types.get(id);
+      if (!t) {
+        t = { label: titleCase(id), emoji: null };
+        types.set(id, t);
+      }
+      return t;
+    },
+    [types],
+  );
+  const agents = useData((s) => s.agents);
+  const speakerName = useCallback(
+    (id: string | null): string | null => (id && id !== agent.id ? (agents.find((a) => a.id === id)?.name ?? titleCase(id)) : null),
+    [agents, agent.id],
+  );
+
   const needle = filter.trim().toLowerCase();
-  const lines = page?.lines ?? [];
-  const visible = useMemo(() => lines.filter((l) => lineMatches(l, needle, typeLabel(l.lineType))), [lines, needle, typeLabel]);
+  const lines = useMemo(() => page?.lines ?? [], [page]);
+  const visible = useMemo(() => lines.filter((l) => lineMatches(l, needle, lineType(l.lineType)?.label ?? "")), [lines, needle, lineType]);
   const groups = useMemo(() => groupLines(visible), [visible]);
   const notAdded = (ls: readonly VoiceLine[]) => ls.filter((l) => !added[l.id] && !pending.has(l.id));
   const remaining = notAdded(visible);
   const addedCount = lines.filter((l) => added[l.id]).length;
 
-  const addAll = async () => {
-    const n = remaining.length;
+  const addAll = async (origin: HTMLElement) => {
+    if (busy || remaining.length === 0) return;
+    const todo = remaining;
+    const n = todo.length;
     if (!(await ensureNoticeAccepted())) return;
     const ok = await confirmDialog({
       title: needle ? `Add ${plural(n, "matching line")}?` : `Add all ${agent.name} voice lines?`,
       message: `This downloads about ${plural(n, "voice line")} from the Valorant Wiki, two at a time, and adds them to your library. Lines already in your library are skipped. You can cancel at any time.`,
       confirmLabel: `Add ${n}`,
     });
-    if (ok) await addLines(remaining, needle ? `${plural(n, "matching line")}` : `all ${agent.name} lines`, true);
+    if (ok) await addLines(todo, needle ? plural(n, `matching ${agent.name} line`) : `all ${agent.name} lines`, true, origin);
   };
 
   const toggle = (key: string) =>
@@ -341,7 +479,8 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
   // ---------------------------------------------------------------- render
 
   const problem = error ? wikiProblem(error) : null;
-  const doneCount = job ? job.finished.size : 0;
+  const refreshing = loading && page !== null;
+  const visibleAdding = visible.some((l) => pending.has(l.id));
 
   return (
     <section className="voice-lines" aria-labelledby="voice-lines-title" onKeyDown={onKeyDown}>
@@ -358,6 +497,7 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
           </span>
         )}
         <div className="vl-head-actions">
+          {refreshing && <span className="hint">Refreshing…</span>}
           <button type="button" className="btn btn-sm" onClick={onShowInLibrary}>
             Show {libraryCount} in Library
           </button>
@@ -366,7 +506,16 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
               Wiki page <Icon name="external" size={12} />
             </button>
           )}
-          <button type="button" className="icon-btn" aria-label="Reload from the Valorant Wiki" title="Reload from the Valorant Wiki" disabled={loading || busy} onClick={() => void load(true)}>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Reload from the Valorant Wiki"
+            title="Reload from the Valorant Wiki"
+            aria-disabled={loading || busy || undefined}
+            onClick={() => {
+              if (!loading && !busy) void load(true);
+            }}
+          >
             <Icon name="refresh" size={16} />
           </button>
         </div>
@@ -392,6 +541,7 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
             </strong>
           </p>
           <p>{error}</p>
+          {page && <p className="hint">Showing the list loaded earlier.</p>}
           {problem === "changed" && <p className="hint">Sounder can read it again once its reader is updated: check for a Sounder update, or try again later.</p>}
           <div className="row-gap">
             {problem === "disabled" ? (
@@ -399,7 +549,14 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
                 View sources
               </button>
             ) : (
-              <button type="button" className="btn btn-sm" disabled={loading} onClick={() => void load(true)}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-disabled={loading || busy || undefined}
+                onClick={() => {
+                  if (!loading && !busy) void load(true);
+                }}
+              >
                 {loading ? "Retrying…" : "Try again"}
               </button>
             )}
@@ -407,17 +564,26 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
         </div>
       )}
 
-      {page && !error && lines.length === 0 && (
+      {page && lines.length === 0 && !problem && (
         <div className="empty">
           <p className="empty-title">No voice lines for {agent.name} yet</p>
           <p>The Valorant Wiki doesn't list {agent.name}'s voice lines yet. New agents usually get theirs a little after release.</p>
-          <button type="button" className="btn" disabled={loading} onClick={() => void load(true)}>
+          <button
+            type="button"
+            className="btn"
+            aria-disabled={loading || undefined}
+            onClick={() => {
+              if (!loading) void load(true);
+            }}
+          >
             Check again
           </button>
         </div>
       )}
 
-      {page && !error && lines.length > 0 && (
+      {!(page && lines.length > 0) && <VoiceLineJobProgress />}
+
+      {page && lines.length > 0 && (
         <>
           <div className="vl-toolbar">
             <input
@@ -428,8 +594,14 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
               value={filter}
               onChange={(e) => setFilter(e.currentTarget.value)}
             />
-            <button type="button" className="btn btn-primary" disabled={busy || remaining.length === 0} onClick={() => void addAll()}>
-              <Icon name="download" size={14} /> {remaining.length || pending.size ? `Add all ${remaining.length}` : "All added"}
+            <button
+              ref={addAllRef}
+              type="button"
+              className="btn btn-primary"
+              aria-disabled={busy || remaining.length === 0 || undefined}
+              onClick={(e) => void addAll(e.currentTarget)}
+            >
+              <Icon name="download" size={14} /> {addAllLabel(visible.length, remaining.length, visibleAdding)}
             </button>
           </div>
           {needle && (
@@ -438,17 +610,7 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
             </p>
           )}
 
-          {job && (
-            <div className="vl-progress card" role="status" aria-live="polite">
-              <progress aria-label="Adding voice lines" value={doneCount} max={job.ids.size} />
-              <span>
-                {job.cancelling ? "Cancelling…" : `Adding ${job.label}:`} {doneCount} of {job.ids.size}
-              </span>
-              <button type="button" className="btn btn-sm" disabled={job.cancelling} onClick={cancel}>
-                Cancel
-              </button>
-            </div>
-          )}
+          <VoiceLineJobProgress />
 
           {groups.length === 0 && <p className="hint">No lines match “{filter.trim()}”.</p>}
 
@@ -458,10 +620,17 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
             const adding = g.lines.some((l) => pending.has(l.id));
             const bodyId = `vl-group-${gi}`;
             return (
-              <section key={g.key} className="vl-group card" aria-label={g.title}>
+              <div key={g.key} className="vl-group card">
                 <div className="vl-group-head">
                   <h3>
-                    <button type="button" className="vl-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => toggle(g.key)}>
+                    <button
+                      type="button"
+                      className="vl-toggle"
+                      aria-expanded={open}
+                      aria-controls={bodyId}
+                      aria-label={`${g.title}, ${plural(g.lines.length, "line")}`}
+                      onClick={() => toggle(g.key)}
+                    >
                       <Icon name={open ? "chevronDown" : "chevronRight"} size={14} />
                       <span>{g.title}</span>
                       <span className="count">{g.lines.length}</span>
@@ -470,68 +639,36 @@ export function AgentVoiceLines({ agent, libraryCount, onBack, onShowInLibrary }
                   <button
                     type="button"
                     className="btn btn-sm"
-                    disabled={busy || left.length === 0}
+                    aria-disabled={busy || left.length === 0 || undefined}
                     aria-label={left.length ? `Add all ${left.length} in ${g.title}` : adding ? `Adding ${g.title}` : `All of ${g.title} added`}
-                    onClick={() => void addLines(left, g.title, true)}
+                    onClick={(e) => {
+                      if (!busy && left.length) void addLines(left, `“${g.title}” (${agent.name})`, true, e.currentTarget);
+                    }}
                   >
                     {left.length ? `Add all (${left.length})` : adding ? "Adding…" : "All added"}
                   </button>
                 </div>
                 {open && (
                   <ul id={bodyId} className="vl-lines" aria-label={`${g.title} lines`}>
-                    {g.lines.map((line) => {
-                      const isAdded = Boolean(added[line.id]);
-                      const isPending = pending.has(line.id);
-                      const isPlaying = playing === line.id;
-                      const isLoading = loadingPreview === line.id;
-                      const emoji = typeEmoji(line.lineType);
-                      return (
-                        <li key={line.id} className={`vl-line${isAdded ? " added" : ""}`}>
-                          <button
-                            type="button"
-                            className={`icon-btn${isPlaying ? " on" : ""}`}
-                            aria-label={isPlaying || isLoading ? `Stop “${line.name}”` : `Preview “${line.name}”`}
-                            aria-pressed={isPlaying}
-                            onClick={() => void preview(line)}
-                          >
-                            <Icon name={isPlaying || isLoading ? "stop" : "play"} size={14} />
-                          </button>
-                          <span className={`vl-text${line.transcript ? "" : " untranscribed"}`}>
-                            {line.transcript ? `“${line.transcript}”` : line.name}
-                            {line.take && <span className="hint"> · take {line.take}</span>}
-                          </span>
-                          {line.lineType && (
-                            <span className="chip static chip-sm vl-type">
-                              {emoji && <span aria-hidden="true">{emoji} </span>}
-                              {typeLabel(line.lineType)}
-                            </span>
-                          )}
-                          {failed[line.id] && (
-                            <span className="field-error vl-error" title={failed[line.id]}>
-                              Failed
-                            </span>
-                          )}
-                          {isAdded ? (
-                            <span className="vl-added" aria-label={`Added: ${line.name}`}>
-                              <Icon name="check" size={14} /> Added
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={isPending || job !== null}
-                              aria-label={isPending ? `Adding “${line.name}”` : `Add “${line.name}”`}
-                              onClick={() => void addLines([line], `“${line.name}”`, false)}
-                            >
-                              {isPending ? "Adding…" : failed[line.id] ? "Retry" : "Add"}
-                            </button>
-                          )}
-                        </li>
-                      );
-                    })}
+                    {g.lines.map((line) => (
+                      <VoiceLineRow
+                        key={line.id}
+                        line={line}
+                        type={lineType(line.lineType)}
+                        speaker={speakerName(line.speakerId)}
+                        isAdded={Boolean(added[line.id])}
+                        isPending={pending.has(line.id)}
+                        isPlaying={playing === line.id}
+                        isLoading={loadingPreview === line.id}
+                        error={failed[line.id]}
+                        blocked={job !== null}
+                        onPreview={onPreview}
+                        onAdd={onAdd}
+                      />
+                    ))}
                   </ul>
                 )}
-              </section>
+              </div>
             );
           })}
           <p className="hint">

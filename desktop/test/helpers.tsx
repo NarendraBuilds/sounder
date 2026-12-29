@@ -4,7 +4,7 @@ import type { ReactElement } from "react";
 import type { CommandName, Commands } from "../src/lib/api";
 import { setBackendForTests } from "../src/lib/api";
 import { createMockBackend, type MockBackend, type MockOptions } from "../src/lib/mock";
-import { loadInitial, subscribeAll } from "../src/store/events";
+import { loadInitial, setLibraryRefreshGap, subscribeAll } from "../src/store/events";
 import { resetAllStores } from "../src/store/reset";
 
 /** A booted mock plus helpers to inspect the commands the UI sent. */
@@ -33,6 +33,8 @@ export const TEST_MOCK_OPTIONS: MockOptions = {
 export async function boot(options: MockOptions = {}): Promise<Harness> {
   current?.dispose();
   resetAllStores();
+  // Library refetches run on every change (no coalescing gap), so tests can settle with no waits.
+  setLibraryRefreshGap(0);
   const mock = createMockBackend({ ...TEST_MOCK_OPTIONS, ...options });
   setBackendForTests(mock);
   let off: (() => void) | null = null;

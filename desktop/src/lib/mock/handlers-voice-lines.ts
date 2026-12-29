@@ -6,7 +6,7 @@ import { toneWav } from "./media";
 import { hashString } from "./seed";
 import type { MockState } from "./state";
 import type { HandlerGroup } from "./types";
-import { WIKI_ERRORS, mockAgentVoiceLines, voiceLineAttribution, voiceLineTags } from "./voiceLines";
+import { WIKI_ERRORS, mockAgentVoiceLines, voiceLineAttribution, voiceLineMisleading, voiceLineSpeaker, voiceLineTags } from "./voiceLines";
 
 type VoiceLineCommands = "get_agent_voice_lines" | "preview_voice_line" | "import_voice_lines" | "cancel_voice_line_import";
 
@@ -98,17 +98,24 @@ export function voiceLineHandlers(s: MockState): HandlerGroup<VoiceLineCommands>
             finish(i, result(id, "cancelled"));
             continue;
           }
+          const failure = s.voiceLineFailures.get(id);
+          if (failure) {
+            finish(i, result(id, "failed", null, failure));
+            continue;
+          }
+          const speaker = voiceLineSpeaker(agent, line, mockAgents());
           const clip = addClip(s, {
             name: line.name,
             durationMs: 900 + (hashString(id) % 2400),
-            tags: voiceLineTags(agent, line),
+            tags: voiceLineTags(speaker, line),
             transcript: line.transcript,
+            misleading: voiceLineMisleading(line),
             emoji: "🎙️",
             provenance: {
               sourceId: "valorant-wiki",
               sourceUrl: line.audioUrl,
               license: "personalUse",
-              attribution: voiceLineAttribution(agent, line, page.pageUrl),
+              attribution: voiceLineAttribution(speaker, line, page.pageUrl),
               importedAt: s.now(),
             },
           });

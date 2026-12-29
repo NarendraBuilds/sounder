@@ -49,11 +49,19 @@ pub(super) struct VoiceLineJobs {
     cancel: watch::Sender<u64>,
     /// Audio URL keys being imported right now.
     in_flight: Mutex<HashSet<String>>,
+    /// Audio URL key → clip id of the lines imported since start (by any call): a call checks
+    /// these besides the library snapshot it took when it started.
+    added: Mutex<HashMap<String, String>>,
 }
 
 impl Default for VoiceLineJobs {
     fn default() -> Self {
-        Self { permits: Arc::new(Semaphore::new(MAX_PARALLEL_DOWNLOADS)), cancel: watch::Sender::new(0), in_flight: Mutex::new(HashSet::new()) }
+        Self {
+            permits: Arc::new(Semaphore::new(MAX_PARALLEL_DOWNLOADS)),
+            cancel: watch::Sender::new(0),
+            in_flight: Mutex::new(HashSet::new()),
+            added: Mutex::new(HashMap::new()),
+        }
     }
 }
 
@@ -88,9 +96,10 @@ pub(super) fn voice_line_options(download: &DownloadedAudio, trim_silence: bool)
     merge_download_options(ImportOptions { auto_tag: true, trim_silence, ..ImportOptions::default() }, download)
 }
 
-/// What to change after the import: the full transcript, the line's own tags instead of the
-/// auto-tagger's guesses for [`REPLACED_FACETS`] (cleared where the line has no value), and the
-/// fair-play `misleading` flag for lines that sound like real game callouts (spike, pings).
+/// What the import sets before the clip is stored (one write): the full transcript, the line's
+/// own tags instead of the auto-tagger's guesses for [`REPLACED_FACETS`] (cleared where the line
+/// has no value), and the fair-play `misleading` flag for lines that sound like real game
+/// callouts (spike, pings).
 pub(super) fn voice_line_patch(agent: &ValorantAgent, line: &VoiceLine) -> ClipPatch {
     let mut tags: BTreeMap<Facet, Vec<String>> = voice_line_tags(agent, line);
     for facet in REPLACED_FACETS {
@@ -173,7 +182,12 @@ impl AppCore {
         }
         let generation = *self.voice_lines.cancel.borrow();
         let agent = Arc::new(self.voice_line_agent(&content, agent_id).await?);
+        // The page is read once: each line is downloaded from the URL found here, without
+        // looking the page up again (it may expire from the cache during a long import).
         let page = content.agent_voice_lines(&agent, false).await.map_err(wiki_error)?;
+        // One library scan per call, not per line.
+        let known = Arc::new(self.run_blocking(|core| core.voice_line_clips()).await??);
+        let trim_silence = self.settings.read().library.auto_trim_silence;
         let me = self.arc().ok_or_else(|| CoreError::Failed("Sounder is shutting down".into()))?;
         let total = ids.len() as u32;
         let done = Arc::new(AtomicU32::new(0));
@@ -181,10 +195,13 @@ impl AppCore {
         let mut tasks = JoinSet::new();
         for (index, id) in ids.iter().enumerate() {
             let line = page.lines.iter().find(|l| l.id == *id).cloned();
-            let (me, content, agent, done, id) = (me.clone(), content.clone(), agent.clone(), done.clone(), id.clone());
+            let (me, content, agent, known, done, id) = (me.clone(), content.clone(), agent.clone(), known.clone(), done.clone(), id.clone());
             tasks.spawn(async move {
                 let result = match line {
-                    Some(line) => me.import_voice_line(&content, &agent, line, generation).await,
+                    Some(line) => {
+                        let job = LineJob { agent: &agent, line, known: &known, trim_silence, generation };
+                        me.import_voice_line(&content, job).await
+                    }
                     None => line_result(&id, VoiceLineStatus::Failed, None, Some("This line is no longer on the wiki page. Refresh the list.".into())),
                 };
                 let progress = VoiceLineProgress { agent_id: agent.id.clone(), result: result.clone(), done: done.fetch_add(1, Ordering::SeqCst) + 1, total };
@@ -215,9 +232,19 @@ impl AppCore {
         })
     }
 
+    /// The clip that already has the audio of `key`: from this call's library snapshot or an
+    /// import since, when that clip still exists.
+    async fn existing_voice_line_clip(&self, key: &str, known: &HashMap<String, String>) -> CoreResult<Option<String>> {
+        let candidate = self.voice_lines.added.lock().get(key).cloned().or_else(|| known.get(key).cloned());
+        let Some(clip_id) = candidate else { return Ok(None) };
+        let exists = self.run_blocking(move |core| core.library.get_clip(&clip_id).map(|c| c.map(|c| c.id))).await??;
+        Ok(exists)
+    }
+
     /// Download and import one line (waits for a download slot; cancellable until the file is
     /// downloaded).
-    async fn import_voice_line(&self, content: &ContentService, agent: &ValorantAgent, line: VoiceLine, generation: u64) -> VoiceLineResult {
+    async fn import_voice_line(&self, content: &ContentService, job: LineJob<'_>) -> VoiceLineResult {
+        let LineJob { agent, line, known, trim_silence, generation } = job;
         let id = line.id.clone();
         let cancelled = || line_result(&id, VoiceLineStatus::Cancelled, None, None);
         let mut cancel = self.voice_lines.cancel.subscribe();
@@ -242,11 +269,10 @@ impl AppCore {
             return line_result(&id, VoiceLineStatus::Skipped, None, Some("Already being added.".into()));
         }
         let _in_flight = InFlight { jobs: &self.voice_lines, key: key.clone() };
-        let lookup = key.clone();
-        match self.run_blocking(move |core| core.voice_line_clips().map(|clips| clips.get(&lookup).cloned())).await {
-            Ok(Ok(Some(existing))) => return line_result(&id, VoiceLineStatus::Skipped, Some(existing), None),
-            Ok(Ok(None)) => {}
-            Ok(Err(e)) | Err(e) => return line_result(&id, VoiceLineStatus::Failed, None, Some(e.to_string())),
+        match self.existing_voice_line_clip(&key, known).await {
+            Ok(Some(existing)) => return line_result(&id, VoiceLineStatus::Skipped, Some(existing), None),
+            Ok(None) => {}
+            Err(e) => return line_result(&id, VoiceLineStatus::Failed, None, Some(e.to_string())),
         }
 
         let scratch = match ScratchDir::new(&self.data_dir) {
@@ -256,32 +282,44 @@ impl AppCore {
         let downloaded = tokio::select! {
             biased;
             _ = cancel.wait_for(|g| *g != generation) => return cancelled(),
-            d = content.download_voice_line(agent, &line.id, &scratch.0) => d,
+            d = content.download_voice_line(agent, &line, &scratch.0) => d,
         };
-        let (line, download) = match downloaded {
+        let download = match downloaded {
             Ok(d) => d,
             Err(e) => return line_result(&id, VoiceLineStatus::Failed, None, Some(wiki_error(e).to_string())),
         };
-        let opts = voice_line_options(&download);
+        let opts = voice_line_options(&download, trim_silence);
         let patch = voice_line_patch(agent, &line);
         let path = download.path.clone();
+        // Tags, transcript and the misleading flag go in with the clip: one write, one change.
         let imported = self
             .run_blocking(move |core| -> CoreResult<String> {
-                let result = core.library.import_file(&path, &opts);
-                let clip = match (result.clip, result.error) {
-                    (Some(clip), None) => clip,
-                    (_, error) => return Err(CoreError::Failed(error.unwrap_or_else(|| "The import failed.".into()))),
-                };
-                core.library.update_clip(&clip.id, &patch)?;
-                Ok(clip.id)
+                let result = core.library.import_file_with_patch(&path, &opts, &patch);
+                match (result.clip, result.error) {
+                    (Some(clip), None) => Ok(clip.id),
+                    (_, error) => Err(CoreError::Failed(error.unwrap_or_else(|| "The import failed.".into()))),
+                }
             })
             .await;
         drop(scratch);
         match imported {
-            Ok(Ok(clip_id)) => line_result(&id, VoiceLineStatus::Imported, Some(clip_id), None),
+            Ok(Ok(clip_id)) => {
+                self.voice_lines.added.lock().insert(key, clip_id.clone());
+                line_result(&id, VoiceLineStatus::Imported, Some(clip_id), None)
+            }
             Ok(Err(e)) | Err(e) => line_result(&id, VoiceLineStatus::Failed, None, Some(e.to_string())),
         }
     }
+}
+
+/// One line to import, with what its call shares.
+struct LineJob<'a> {
+    agent: &'a ValorantAgent,
+    line: VoiceLine,
+    /// The library's clips by voice-line key when the call started.
+    known: &'a HashMap<String, String>,
+    trim_silence: bool,
+    generation: u64,
 }
 
 #[cfg(test)]
@@ -311,6 +349,7 @@ mod tests {
             audio_url: "https://static.wikia.nocookie.net/valorant/images/a/ab/TestLine.mp3/revision/latest".into(),
             file_page_url: None,
             take: None,
+            speaker_id: None,
             clip_id: None,
         }
     }
@@ -329,6 +368,23 @@ mod tests {
         assert_eq!(patch.transcript.as_deref(), Some("Invented line"));
         let untyped = voice_line_patch(&agent(), &line(None)).tags.unwrap_or_default();
         assert!(untyped[&Facet::LineType].is_empty(), "no section type clears the guess");
+        assert_eq!(patch.misleading, None, "a kill line isn't a game callout");
+    }
+
+    #[test]
+    fn spike_lines_are_flagged_misleading() {
+        let spike = VoiceLine { section: vec!["Spike".into(), "Planted".into()], ..line(Some("spike")) };
+        assert_eq!(voice_line_patch(&agent(), &spike).misleading, Some(true));
+        let ping = VoiceLine { section: vec!["Pings".into(), "Enemy spotted".into()], ..line(None) };
+        assert_eq!(voice_line_patch(&agent(), &ping).misleading, Some(true));
+    }
+
+    #[test]
+    fn another_agents_reply_is_tagged_with_that_agent() {
+        let reply = VoiceLine { speaker_id: Some("sage".into()), ..line(Some("agent-interaction")) };
+        let tags = voice_line_patch(&agent(), &reply).tags.unwrap_or_default();
+        assert_eq!(tags[&Facet::Agent], ["sage"]);
+        assert_eq!(tags[&Facet::Role], ["sentinel"]);
     }
 
     #[test]
@@ -342,8 +398,10 @@ mod tests {
             attribution: Some("Jett voice line. VALORANT © Riot Games.".into()),
             suggested_tags: voice_line_tags(&agent(), &line(Some("kill"))),
         };
-        let opts = voice_line_options(&download);
+        let opts = voice_line_options(&download, true);
         assert!(opts.auto_tag);
+        assert!(opts.trim_silence);
+        assert!(!voice_line_options(&download, false).trim_silence, "Settings → Library: trim silence off");
         assert_eq!(opts.name.as_deref(), Some("Invented line"));
         assert_eq!(opts.source_id, "valorant-wiki");
         assert_eq!(opts.license, License::PersonalUse);

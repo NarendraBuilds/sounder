@@ -11,6 +11,7 @@ import { useImports, useMeters, usePlayback } from "./live";
 import { resetToasts } from "./toasts";
 import { initialUi, useUi } from "./ui";
 import { initialUpdates, useUpdates } from "./updates";
+import { initialVoiceLineImports, useVoiceLineImports } from "./voiceLines";
 
 /** Reset every store to its initial state (tests). */
 export function resetAllStores(): void {
@@ -26,5 +27,6 @@ export function resetAllStores(): void {
   useClipCache.setState({ byId: {} });
   useExplore.setState({ ...initialExplore });
   useUpdates.setState({ ...initialUpdates });
+  useVoiceLineImports.setState({ ...initialVoiceLineImports });
   resetToasts();
 }

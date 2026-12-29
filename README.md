@@ -163,7 +163,9 @@ Hotspot (the phone joins the PC), or USB: `adb reverse tcp:47820 tcp:47820`, the
     their voice lines from the [Valorant Wiki](https://valorant.fandom.com/wiki/Category:Voice_lines), grouped by wiki
     section with transcripts. Press ▶ to preview a line, then **Add** it, **Add all (n)** for a section, or **Add all N** for
     the agent (two downloads at a time, with progress and Cancel). Added lines are tagged with the agent, role, line type and
-    language, named after their transcript, and show **Added ✓**; adding again skips them. Lines are downloaded from the wiki
+    language, named after their transcript, and show **Added ✓**; adding again skips them. Another agent's reply in an
+    interaction is tagged with that agent, and spike and ping lines are flagged as gameplay-misleading (hidden in
+    competitive profiles). Lines are downloaded from the wiki
     straight to your PC for personal, non-commercial use: Sounder asks you to confirm that once and never hosts the audio.
     **Show N in Library** jumps to that agent's clips. Very new agents may have no lines on the wiki yet.
   - **Sources & tools:** every meme / Valorant source Sounder knows about, and the optional tools (yt-dlp, ffmpeg, whisper).

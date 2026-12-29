@@ -28,7 +28,7 @@ async fn valorant_api_agents_are_playable_and_have_icons() {
     let jett = agents.iter().find(|a| a.id == "jett").expect("jett");
     assert_eq!(jett.role, "duelist");
     assert!(jett.icon_url.as_deref().is_some_and(|u| u.starts_with("https://")));
-    assert!(jett.abilities.iter().any(|a| a.slot == "ultimate"));
+    assert!(jett.abilities.iter().any(|a| a.slot.eq_ignore_ascii_case("ultimate")), "{:?}", jett.abilities);
 }
 
 #[tokio::test]

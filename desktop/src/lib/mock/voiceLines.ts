@@ -26,8 +26,12 @@ export const MOCK_RIGHTS_NOTICE =
   "By importing you confirm that the clip is for your personal use and that you have the right to use it. Valorant audio is © Riot Games. " +
   'Riot\'s "Legal Jibber Jabber" fan-content policy allows free, non-commercial fan use only — don\'t sell or redistribute it.';
 
-/** (section path, line type, transcripts) of the invented page; `null` transcripts have none on the "wiki". */
-type Template = [section: string[], lineType: string | null, transcripts: (string | null)[]];
+/**
+ * (section path, line type, transcripts, speaker) of the invented page; `null` transcripts have
+ * none on the "wiki". `speaker` is another agent replying in an interaction (the core's
+ * `speakerId`, `null` on that agent's own page).
+ */
+type Template = [section: string[], lineType: string | null, transcripts: (string | null)[], speaker?: string];
 
 function templates(ultimate: string, ability: string): Template[] {
   return [
@@ -39,7 +43,7 @@ function templates(ultimate: string, ability: string): Template[] {
     [["Spike", "Planted"], "spike", ["Demo spike planted line."]],
     [["Spike", "Defused"], "spike", ["Demo spike defused line."]],
     [["Buy Phase"], "round-start", ["Demo buy phase line.", "Demo buy phase line."]],
-    [["Interactions", "Sage"], "agent-interaction", ["Demo line to Sage."]],
+    [["Interactions", "Sage"], "agent-interaction", ["Demo reply from Sage."], "sage"],
     [["Other lines"], null, [null]],
   ];
 }
@@ -58,7 +62,7 @@ export function mockAgentVoiceLines(agent: ValorantAgent): AgentVoiceLines {
   const ability = agent.abilities.find((a) => a.slot.toLowerCase() !== "ultimate")?.name ?? "Signature";
   const prefix = fileKey(title);
   const lines: VoiceLine[] = [];
-  for (const [section, lineType, transcripts] of templates(ultimate, ability)) {
+  for (const [section, lineType, transcripts, speaker] of templates(ultimate, ability)) {
     const seen = new Map<string, number>();
     transcripts.forEach((transcript, i) => {
       const id = `${prefix}Demo${fileKey(section.join(""))}${i + 1}.ogg`;
@@ -75,6 +79,7 @@ export function mockAgentVoiceLines(agent: ValorantAgent): AgentVoiceLines {
         audioUrl: `${WIKI_AUDIO_PREFIX}images/0/0${lines.length % 10}/${id}/revision/latest`,
         filePageUrl: `https://valorant.fandom.com/wiki/File:${id}`,
         take,
+        speakerId: speaker && speaker !== agent.id ? speaker : null,
         clipId: null,
       });
     });
@@ -82,7 +87,12 @@ export function mockAgentVoiceLines(agent: ValorantAgent): AgentVoiceLines {
   return { ...base, lines };
 }
 
-/** Tags the core gives an imported line (`voice_line_tags`). */
+/** The agent whose voice `line` is: its `speakerId` when that's a known agent, else the page's agent (the core's `speaker`). */
+export function voiceLineSpeaker(agent: ValorantAgent, line: VoiceLine, agents: readonly ValorantAgent[]): ValorantAgent {
+  return (line.speakerId && line.speakerId !== agent.id && agents.find((a) => a.id === line.speakerId)) || agent;
+}
+
+/** Tags the core gives an imported line (`voice_line_tags`; `agent` is the speaker). */
 export function voiceLineTags(agent: ValorantAgent, line: VoiceLine): Partial<Record<Facet, string[]>> {
   const tags: Partial<Record<Facet, string[]>> = { category: ["valorant"], agent: [agent.id] };
   if (["duelist", "initiator", "controller", "sentinel"].includes(agent.role)) tags.role = [agent.role];
@@ -91,7 +101,12 @@ export function voiceLineTags(agent: ValorantAgent, line: VoiceLine): Partial<Re
   return tags;
 }
 
-/** Credits line the core stores with an imported line (`voice_line_attribution`). */
+/** Does `line` sound like a real game callout (spike, pings)? The core's `voice_line_misleading`. */
+export function voiceLineMisleading(line: VoiceLine): boolean {
+  return line.lineType === "spike" || line.section.some((s) => /\b(ping|pings|spotted)\b/i.test(s));
+}
+
+/** Credits line the core stores with an imported line (`voice_line_attribution`; `agent` is the speaker). */
 export function voiceLineAttribution(agent: ValorantAgent, line: VoiceLine, pageUrl: string): string {
   return `${agent.name} voice line. VALORANT © Riot Games. From the Valorant Wiki (${line.filePageUrl ?? pageUrl}); personal use only.`;
 }

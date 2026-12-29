@@ -1,6 +1,6 @@
 //! Clip reads and edits: metadata/settings patches, deletion, favorites and play counts.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{Connection, params};
@@ -133,6 +133,37 @@ fn set_favorite_in(conn: &Connection, id: &str, favorite: bool) -> Result<(Clip,
     Ok((clip, change))
 }
 
+/// Each facet listed in `patch` replaces the values in `tags` (an empty list clears it); derived
+/// facets are ignored.
+pub(crate) fn apply_tag_patch(tags: &mut BTreeMap<Facet, Vec<String>>, patch: &BTreeMap<Facet, Vec<String>>) {
+    for (facet, values) in patch {
+        if facet.is_derived() {
+            continue;
+        }
+        let values = facets::normalize_values(*facet, values);
+        if values.is_empty() {
+            tags.remove(facet);
+        } else {
+            tags.insert(*facet, values);
+        }
+    }
+}
+
+/// The `misleading` flag, transcript (an empty one clears it) and tags (see [`apply_tag_patch`])
+/// of `patch`, applied to `clip`.
+pub(crate) fn apply_metadata(clip: &mut Clip, patch: &ClipPatch) {
+    if let Some(m) = patch.misleading {
+        clip.misleading = m;
+    }
+    if let Some(t) = &patch.transcript {
+        let t: String = t.trim().chars().take(MAX_TRANSCRIPT_CHARS).collect();
+        clip.transcript = (!t.is_empty()).then_some(t);
+    }
+    if let Some(tags) = &patch.tags {
+        apply_tag_patch(&mut clip.tags, tags);
+    }
+}
+
 /// File name inside `clips/` (defensive against path components in stored names).
 pub(crate) fn clip_file(clips_dir: &Path, file_name: &str) -> Option<std::path::PathBuf> {
     let name = Path::new(file_name).file_name()?;
@@ -174,26 +205,7 @@ impl Library {
             if let Some(l) = patch.loudness_profile {
                 clip.loudness_profile = l;
             }
-            if let Some(m) = patch.misleading {
-                clip.misleading = m;
-            }
-            if let Some(t) = &patch.transcript {
-                let t: String = t.trim().chars().take(MAX_TRANSCRIPT_CHARS).collect();
-                clip.transcript = (!t.is_empty()).then_some(t);
-            }
-            if let Some(tags) = &patch.tags {
-                for (facet, values) in tags {
-                    if facet.is_derived() {
-                        continue;
-                    }
-                    let values = facets::normalize_values(*facet, values);
-                    if values.is_empty() {
-                        clip.tags.remove(facet);
-                    } else {
-                        clip.tags.insert(*facet, values);
-                    }
-                }
-            }
+            apply_metadata(&mut clip, patch);
             if let Some(p) = &patch.provenance {
                 clip.provenance = Some(sanitize_provenance(p));
             }

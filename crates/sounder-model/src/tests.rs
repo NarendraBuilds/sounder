@@ -109,10 +109,12 @@ fn voice_line_wire_format() {
         audio_url: "https://static.wikia.nocookie.net/valorant/images/a/ab/Line.mp3/revision/latest".into(),
         file_page_url: None,
         take: None,
+        speaker_id: Some("sage".into()),
         clip_id: None,
     };
     let v = serde_json::to_value(&line).unwrap();
     assert_eq!(v["lineType"], "ability-callout");
+    assert_eq!(v["speakerId"], "sage");
     assert_eq!(v["audioUrl"], line.audio_url);
     assert_eq!(v["clipId"], serde_json::Value::Null);
     let r = VoiceLineResult { line_id: "Line.mp3".into(), status: VoiceLineStatus::Skipped, clip_id: Some("c1".into()), error: None };

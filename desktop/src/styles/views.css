@@ -1047,20 +1047,48 @@ legend {
   flex-shrink: 0;
 }
 
+/* Busy buttons keep focus: aria-disabled (not disabled), styled like disabled ones. */
+.voice-lines .btn[aria-disabled="true"],
+.voice-lines .icon-btn[aria-disabled="true"],
+.agents .btn[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.voice-lines .btn[aria-disabled="true"]:hover,
+.agents .btn[aria-disabled="true"]:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  transform: none;
+}
+
+.voice-lines .icon-btn[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--text-dim);
+}
+
 .vl-added {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
   min-width: 64px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
   color: var(--good);
+  font: inherit;
   font-size: 12px;
   font-weight: 600;
+  cursor: default;
 }
 
 .vl-error {
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  max-width: 40%;
   margin: 0;
+  font-size: 12px;
 }
 
 .sources,
