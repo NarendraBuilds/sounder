@@ -24,6 +24,8 @@ pub const EV_DEVICES: &str = "app://devices";
 
 /// App update download/install progress (`UpdateProgress`).
 pub const EV_UPDATE: &str = "app://update";
+/// One line of an `import_voice_lines` call finished (`VoiceLineProgress`).
+pub const EV_VOICE_LINE_IMPORT: &str = "app://voice-line-import";
 
 /// Every event name, for contract tests.
 pub const ALL_EVENTS: &[&str] = &[
@@ -35,6 +37,7 @@ pub const ALL_EVENTS: &[&str] = &[
     EV_IMPORT_PROGRESS,
     EV_DEVICES,
     EV_UPDATE,
+    EV_VOICE_LINE_IMPORT,
 ];
 
 /// Payload of [`EV_LIBRARY_CHANGED`].

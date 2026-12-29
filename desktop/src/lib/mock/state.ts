@@ -27,6 +27,7 @@ import { builtinProfiles } from "./profiles";
 import { runQuery } from "./query";
 import { seedClips, seedCollections, seedHotkeys } from "./seed";
 import { mockTaxonomy } from "./taxonomy";
+import type { WikiFailure } from "./voiceLines";
 
 /** Knobs for the mock (browser defaults favour a lively demo; tests turn timers off). */
 export interface MockOptions {
@@ -113,6 +114,15 @@ export class MockState {
   updateCheckError: string | null = null;
   /** `install_update` fails with this message after downloading, if set (tests). */
   updateInstallError: string | null = null;
+  /** Simulated Valorant Wiki failure for the voice-line commands (tests). */
+  wikiFailure: WikiFailure | null = null;
+  /** Hold voice-line downloads until {@link releaseVoiceLines} or a cancel (tests). */
+  holdVoiceLines = false;
+  /** Voice-line downloads that fail, by line id → error message (tests; the core's `failed` results). */
+  voiceLineFailures = new Map<string, string>();
+  /** Bumped by `cancel_voice_line_import`. */
+  voiceLineCancel = 0;
+  private voiceLineWaiters: (() => void)[] = [];
   readonly calls: { cmd: string; args: unknown }[] = [];
   private listeners = new Map<EventName, Set<Listener>>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
@@ -291,7 +301,33 @@ export class MockState {
     return new Promise((resolve) => this.setTimeout(resolve, d));
   }
 
+  /** One simulated voice-line download: waits while {@link holdVoiceLines} is set, else a short latency. */
+  voiceLineDownload(): Promise<void> {
+    if (!this.holdVoiceLines) return this.sleep(180);
+    return new Promise((resolve) => this.voiceLineWaiters.push(resolve));
+  }
+
+  /** Let held voice-line downloads finish. */
+  releaseVoiceLines(): void {
+    this.holdVoiceLines = false;
+    const waiters = this.voiceLineWaiters.splice(0);
+    for (const w of waiters) w();
+  }
+
+  /** Voice-line downloads currently held (tests). */
+  get heldVoiceLines(): number {
+    return this.voiceLineWaiters.length;
+  }
+
+  /** `cancel_voice_line_import`: stop every running import; held downloads return. */
+  cancelVoiceLines(): void {
+    this.voiceLineCancel += 1;
+    const waiters = this.voiceLineWaiters.splice(0);
+    for (const w of waiters) w();
+  }
+
   dispose(): void {
+    this.voiceLineWaiters.length = 0;
     for (const t of this.timers) clearTimeout(t);
     for (const t of this.intervals) clearInterval(t);
     this.timers.clear();

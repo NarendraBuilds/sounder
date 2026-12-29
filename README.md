@@ -12,7 +12,7 @@ with **Sounder Deck**, an Android app that turns your phone into a Stream-Deck-s
 - **Hotkeys and macros:** global shortcuts, mouse side buttons, double-tap and chord triggers, multi-step macros, per-game profiles.
 - **Phone deck:** pair over your LAN with a QR code. Tap tiles to play, switch voice presets, mute, stop all, or hit panic.
 - **Explore:** a curated trending-meme feed, Freesound search (CC-licensed), URL import (Myinstants, YouTube/TikTok/… via yt-dlp),
-  and Valorant agent metadata.
+  and per-agent Valorant voice lines from the Valorant Wiki (preview, then add one, a section or all of them).
 
 See [`PRD.md`](PRD.md) for the product spec, [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the design, and
 [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the phone ⇄ PC protocol.
@@ -159,8 +159,15 @@ Hotspot (the phone joins the PC), or USB: `adb reverse tcp:47820 tcp:47820`, the
   - **Trending:** a curated list of well-known meme audio, linking to the source page.
   - **Freesound:** search CC-licensed sounds. Add your free API key from <https://freesound.org/apiv2/apply> in *Settings →
     Integrations*. Attribution is stored with each clip (see **Credits**).
-  - **VALORANT agents:** browse agents by role and jump to your clips for that agent. Riot does not provide an API for voice
-    lines, so you import those yourself.
+  - **VALORANT agents:** Valorant voice lines are not bundled with Sounder (they are © Riot Games). Pick an agent to list
+    their voice lines from the [Valorant Wiki](https://valorant.fandom.com/wiki/Category:Voice_lines), grouped by wiki
+    section with transcripts. Press ▶ to preview a line, then **Add** it, **Add all (n)** for a section, or **Add all N** for
+    the agent (two downloads at a time, with progress and Cancel). Added lines are tagged with the agent, role, line type and
+    language, named after their transcript, and show **Added ✓**; adding again skips them. Another agent's reply in an
+    interaction is tagged with that agent, and spike and ping lines are flagged as gameplay-misleading (hidden in
+    competitive profiles). Lines are downloaded from the wiki
+    straight to your PC for personal, non-commercial use: Sounder asks you to confirm that once and never hosts the audio.
+    **Show N in Library** jumps to that agent's clips. Very new agents may have no lines on the wiki yet.
   - **Sources & tools:** every meme / Valorant source Sounder knows about, and the optional tools (yt-dlp, ffmpeg, whisper).
 - **Packs:** select clips → *Export pack* writes a `.sounderpack` file you can share. Import with drag and drop.
 

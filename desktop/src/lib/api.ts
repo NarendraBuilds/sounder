@@ -12,6 +12,7 @@
  * in-memory mock backend in `./mock.ts`, so the UI is fully usable without the Rust side.
  */
 import type {
+  AgentVoiceLines,
   AppState,
   AudioDevices,
   ChainSpec,
@@ -44,6 +45,8 @@ import type {
   UpdateProgress,
   UrlInspection,
   ValorantAgent,
+  VoiceLineImportSummary,
+  VoiceLineProgress,
   VolumeTarget,
 } from "../bindings";
 
@@ -135,6 +138,14 @@ export interface Commands {
   // ---- explore & import ----
   get_explore_feed: { args: { refresh: boolean }; result: ExploreFeed };
   get_valorant_agents: { args: {}; result: ValorantAgent[] };
+  /** The agent's Valorant Wiki voice lines (cached 30 minutes; `refresh` refetches) with `clipId` set for lines already in the library. */
+  get_agent_voice_lines: { args: { agentId: string; refresh: boolean }; result: AgentVoiceLines };
+  /** The line's audio, fetched by the core (play it from a blob URL). */
+  preview_voice_line: { args: { agentId: string; lineId: string }; result: ArrayBuffer };
+  /** Download + import lines (two at a time, duplicates skipped). Emits `app://voice-line-import` per line. */
+  import_voice_lines: { args: { agentId: string; lineIds: string[] }; result: VoiceLineImportSummary };
+  /** Stop running `import_voice_lines` calls (unfinished lines come back `cancelled`). */
+  cancel_voice_line_import: { args: {}; result: null };
   freesound_search: { args: { query: string; page: number }; result: FreesoundPage };
   import_freesound: { args: { hit: FreesoundHit; options: ImportOptions }; result: ImportResult };
   inspect_url: { args: { url: string }; result: UrlInspection };
@@ -170,6 +181,8 @@ export interface Events {
   "app://devices": AudioDevices;
   /** App update download/install progress (`install_update`). */
   "app://update": UpdateProgress;
+  /** One line of an `import_voice_lines` call finished. */
+  "app://voice-line-import": VoiceLineProgress;
 }
 
 export type EventName = keyof Events;
@@ -281,6 +294,10 @@ export const api = {
 
   getExploreFeed: (refresh = false) => call("get_explore_feed", { refresh }),
   getValorantAgents: () => call("get_valorant_agents", {}),
+  getAgentVoiceLines: (agentId: string, refresh = false) => call("get_agent_voice_lines", { agentId, refresh }),
+  previewVoiceLine: (agentId: string, lineId: string) => call("preview_voice_line", { agentId, lineId }),
+  importVoiceLines: (agentId: string, lineIds: string[]) => call("import_voice_lines", { agentId, lineIds }),
+  cancelVoiceLineImport: () => call("cancel_voice_line_import", {}),
   freesoundSearch: (query: string, page = 1) => call("freesound_search", { query, page }),
   importFreesound: (hit: FreesoundHit, options: ImportOptions) => call("import_freesound", { hit, options }),
   inspectUrl: (url: string) => call("inspect_url", { url }),

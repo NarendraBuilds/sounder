@@ -94,6 +94,32 @@ fn settings_from_before_updates_check_for_updates() {
     assert!(s.ui.onboarding_complete);
     assert!(!s.ui.close_to_tray);
     assert!(s.ui.check_for_updates);
+    // ... and no `valorantLinesNoticeAccepted`: the personal-use notice has not been seen yet.
+    assert!(!s.ui.valorant_lines_notice_accepted);
+}
+
+#[test]
+fn voice_line_wire_format() {
+    let line = VoiceLine {
+        id: "Line.mp3".into(),
+        name: "Hello".into(),
+        transcript: Some("Hello".into()),
+        section: vec!["Abilities".into(), "Cast".into()],
+        line_type: Some("ability-callout".into()),
+        audio_url: "https://static.wikia.nocookie.net/valorant/images/a/ab/Line.mp3/revision/latest".into(),
+        file_page_url: None,
+        take: None,
+        speaker_id: Some("sage".into()),
+        clip_id: None,
+    };
+    let v = serde_json::to_value(&line).unwrap();
+    assert_eq!(v["lineType"], "ability-callout");
+    assert_eq!(v["speakerId"], "sage");
+    assert_eq!(v["audioUrl"], line.audio_url);
+    assert_eq!(v["clipId"], serde_json::Value::Null);
+    let r = VoiceLineResult { line_id: "Line.mp3".into(), status: VoiceLineStatus::Skipped, clip_id: Some("c1".into()), error: None };
+    assert_eq!(serde_json::to_value(&r).unwrap()["status"], "skipped");
+    assert_eq!(serde_json::from_value::<VoiceLine>(v).unwrap(), line);
 }
 
 #[test]

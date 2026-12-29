@@ -27,11 +27,17 @@ pub struct Route {
     pub body: Vec<u8>,
     /// Send this `Content-Length` instead of the real body length (the body is still sent as is).
     pub declared_length: Option<u64>,
+    /// `Location` header (redirects).
+    pub location: Option<String>,
 }
 
 impl Route {
     pub fn new(status: u16, content_type: &str, body: impl Into<Vec<u8>>) -> Self {
-        Self { status, content_type: content_type.into(), body: body.into(), declared_length: None }
+        Self { status, content_type: content_type.into(), body: body.into(), declared_length: None, location: None }
+    }
+    /// `302 Found` to `location` (absolute URL).
+    pub fn redirect(location: &str) -> Self {
+        Self { location: Some(location.into()), ..Self::new(302, "text/plain", "moved") }
     }
     pub fn ok(content_type: &str, body: impl Into<Vec<u8>>) -> Self {
         Self::new(200, content_type, body)
@@ -73,7 +79,8 @@ impl Request {
     }
 }
 
-/// Local HTTP server; routes match on the path (query ignored). Unknown paths answer 404.
+/// Local HTTP server; routes match on the path (query ignored), or on `path?key=value` when the
+/// request has that query parameter (checked first). Unknown paths answer 404.
 pub struct Server {
     base: String,
     routes: Arc<Mutex<HashMap<String, Route>>>,
@@ -159,11 +166,16 @@ async fn serve(mut stream: TcpStream, routes: Arc<Mutex<HashMap<String, Route>>>
         .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
         .collect();
     let req = Request { method: method.clone(), target, headers };
-    let route = routes.lock().unwrap().get(req.path()).cloned().unwrap_or_else(|| Route::status(404));
+    let route = {
+        let routes = routes.lock().unwrap();
+        let by_query = req.query().into_iter().find_map(|(k, v)| routes.get(&format!("{}?{k}={v}", req.path())).cloned());
+        by_query.or_else(|| routes.get(req.path()).cloned()).unwrap_or_else(|| Route::status(404))
+    };
     requests.lock().unwrap().push(req);
 
     let reason = match route.status {
         200 => "OK",
+        302 => "Found",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
@@ -172,8 +184,9 @@ async fn serve(mut stream: TcpStream, routes: Arc<Mutex<HashMap<String, Route>>>
         _ => "Status",
     };
     let len = route.declared_length.unwrap_or(route.body.len() as u64);
+    let location = route.location.as_deref().map(|l| format!("Location: {l}\r\n")).unwrap_or_default();
     let header = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {len}\r\n{location}Connection: close\r\n\r\n",
         route.status, route.content_type
     );
     stream.write_all(header.as_bytes()).await?;
@@ -199,6 +212,8 @@ pub async fn offline_endpoints() -> Endpoints {
         valorant_agents: closed_url("/v1/agents").await,
         freesound_api: closed_url("/apiv2").await,
         ytdlp_latest_release: closed_url("/release").await,
+        valorant_wiki_api: closed_url("/api.php").await,
+        valorant_wiki_audio: closed_url("/valorant/").await,
     }
 }
 

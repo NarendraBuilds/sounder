@@ -27,6 +27,8 @@ export interface NewClip {
   emoji?: string | null;
   color?: string | null;
   transcript?: string | null;
+  /** Fair-play flag (sounds like a real game callout). */
+  misleading?: boolean;
 }
 
 function mergeTags(...sets: Partial<Record<Facet, string[]>>[]): Partial<Record<Facet, string[]>> {
@@ -63,7 +65,7 @@ export function addClip(s: MockState, n: NewClip): Clip {
     favoriteOrder: null,
     contentRating: "clean",
     loudnessProfile: lufs > -10 ? "loud" : "normal",
-    misleading: false,
+    misleading: n.misleading ?? false,
     transcript: n.transcript ?? null,
     tags: n.tags,
     provenance: n.provenance,

@@ -1,7 +1,9 @@
-//! Explore and import commands (feeds, Freesound, URL import, tools, transcription).
+//! Explore and import commands (feeds, Freesound, URL import, Valorant Wiki voice lines, tools,
+//! transcription).
 
 use sounder_model::{
-    Clip, ExploreFeed, FreesoundHit, FreesoundPage, ImportOptions, ImportResult, ToolStatus, UrlInspection, ValorantAgent,
+    AgentVoiceLines, Clip, ExploreFeed, FreesoundHit, FreesoundPage, ImportOptions, ImportResult, ToolStatus, UrlInspection,
+    ValorantAgent, VoiceLineImportSummary,
 };
 
 use super::{CmdResult, Core, clamp_number, message};
@@ -62,4 +64,30 @@ pub async fn install_ytdlp(core: Core<'_>) -> CmdResult<ToolStatus> {
 #[tauri::command]
 pub async fn transcribe_clip(core: Core<'_>, clip_id: String) -> CmdResult<Clip> {
     core.transcribe_clip(&clip_id).await.map_err(message)
+}
+
+/// `get_agent_voice_lines`: an agent's Valorant Wiki voice lines with their library state.
+#[tauri::command]
+pub async fn get_agent_voice_lines(core: Core<'_>, agent_id: String, refresh: bool) -> CmdResult<AgentVoiceLines> {
+    core.agent_voice_lines(&agent_id, refresh).await.map_err(message)
+}
+
+/// `preview_voice_line`: the line's audio bytes (an `ArrayBuffer` in the UI, played from a blob URL).
+#[tauri::command]
+pub async fn preview_voice_line(core: Core<'_>, agent_id: String, line_id: String) -> CmdResult<tauri::ipc::Response> {
+    let bytes = core.voice_line_audio(&agent_id, &line_id).await.map_err(message)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// `import_voice_lines`: download + import, emitting `app://voice-line-import` per line.
+#[tauri::command]
+pub async fn import_voice_lines(core: Core<'_>, agent_id: String, line_ids: Vec<String>) -> CmdResult<VoiceLineImportSummary> {
+    core.import_voice_lines(&agent_id, line_ids).await.map_err(message)
+}
+
+/// `cancel_voice_line_import`: stop running voice-line imports.
+#[tauri::command]
+pub async fn cancel_voice_line_import(core: Core<'_>) -> CmdResult<()> {
+    core.cancel_voice_line_import();
+    Ok(())
 }

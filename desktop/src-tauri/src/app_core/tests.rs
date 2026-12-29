@@ -65,6 +65,18 @@ fn fixture() -> Fixture {
     fixture_with(Settings::default())
 }
 
+/// A fixture whose deck server uses a free port, so tests that start it can run in parallel
+/// (and next to a Sounder on the default port).
+fn deck_fixture() -> Fixture {
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut settings = Settings::default();
+    settings.deck.port = port;
+    fixture_with(settings)
+}
+
 /// Let coalesced events and spawned tasks run.
 async fn settle() {
     tokio::time::sleep(Duration::from_millis(120)).await;
@@ -377,7 +389,7 @@ async fn library_changes_reach_the_ui() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pairing_starts_the_server_and_cancel_stops_it() {
-    let f = fixture();
+    let f = deck_fixture();
     assert!(!f.core.deck_running());
     f.core.begin_pairing().await.unwrap_or_else(|e| panic!("{e}"));
     assert!(f.core.deck_running());
@@ -531,7 +543,7 @@ async fn taxonomy_and_feeds_are_available() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_stops_everything_once() {
-    let f = fixture();
+    let f = deck_fixture();
     f.core.start_background();
     f.core.begin_pairing().await.unwrap_or_else(|e| panic!("{e}"));
     f.core.set_fx_enabled(true);

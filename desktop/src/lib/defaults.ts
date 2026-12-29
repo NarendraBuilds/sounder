@@ -79,6 +79,7 @@ export function defaultSettings(): Settings {
       startMinimized: false,
       closeToTray: true,
       checkForUpdates: true,
+      valorantLinesNoticeAccepted: false,
     },
   };
 }

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use sounder_dsp::analysis;
 use sounder_model::{
-    Clip, ClipSettings, ContentRating, DEFAULT_LIMITER_CEILING_DB, Facet, ImportOptions, ImportResult, License,
+    Clip, ClipPatch, ClipSettings, ContentRating, DEFAULT_LIMITER_CEILING_DB, Facet, ImportOptions, ImportResult, License,
     LoudnessProfile, Provenance,
 };
 
@@ -52,6 +52,8 @@ pub(crate) struct Extras {
     pub starter_key: Option<String>,
     /// Return the existing clip instead of importing identical audio again.
     pub skip_duplicates: bool,
+    /// Metadata applied after auto-tagging, before the insert (see [`Library::import_file_with_patch`]).
+    pub finish: Option<ClipPatch>,
 }
 
 /// What is being imported.
@@ -297,7 +299,7 @@ impl Library {
         let now = ids::now_ms();
         let source_ms = ms_of(audio.mono.len(), audio.sample_rate);
 
-        let clip = match extras.overrides.clone() {
+        let mut clip = match extras.overrides.clone() {
             Some(o) => self.clip_from_overrides(&id, &file_name, &audio, &analysis, o, now, &mut warnings)?,
             None => {
                 let name = opts.name.as_deref().map(clean_name).filter(|n| !n.is_empty()).unwrap_or(source.default_name.clone());
@@ -320,6 +322,9 @@ impl Library {
                     if let Some(l) = auto.loudness {
                         loudness_profile = max_profile(loudness_profile, l);
                     }
+                }
+                if let Some(tags_patch) = extras.finish.as_ref().and_then(|f| f.tags.as_ref()) {
+                    clips::apply_tag_patch(&mut tags, tags_patch);
                 }
                 if analysis.lufs.is_some_and(|l| l > LOUD_LUFS) {
                     loudness_profile = max_profile(loudness_profile, LoudnessProfile::Loud);
@@ -363,6 +368,9 @@ impl Library {
                 }
             }
         };
+        if let Some(finish) = &extras.finish {
+            clips::apply_metadata(&mut clip, finish);
+        }
 
         // Rename so a crash never leaves a partial file under a clip's name.
         temp.persist(&final_path)?;
@@ -474,6 +482,15 @@ impl Library {
     /// with ffmpeg. Failures are reported in [`ImportResult::error`].
     pub fn import_file(&self, path: &Path, opts: &ImportOptions) -> ImportResult {
         self.import_with(path.display().to_string(), Payload::File(path), opts, Extras::default())
+    }
+
+    /// [`import_file`](Self::import_file) with `finish` applied before the clip is stored, so the
+    /// clip is written (and announced) once: its `misleading` flag, transcript and tags (each
+    /// facet listed replaces the given and auto-tagged values; an empty list clears it). Other
+    /// fields of `finish` are ignored.
+    pub fn import_file_with_patch(&self, path: &Path, opts: &ImportOptions, finish: &ClipPatch) -> ImportResult {
+        let extras = Extras { finish: Some(finish.clone()), ..Extras::default() };
+        self.import_with(path.display().to_string(), Payload::File(path), opts, extras)
     }
 
     /// Import from memory (`file_name_hint` gives the extension, e.g. `vine.mp3`).
