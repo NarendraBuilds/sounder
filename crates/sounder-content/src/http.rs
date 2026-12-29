@@ -15,9 +15,28 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// HEAD probe timeout for unknown links.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Most redirects a [`build_restricted_client`] client follows.
+const RESTRICTED_MAX_REDIRECTS: usize = 5;
+
 /// Build the shared client: rustls with the ring provider, 10 s connect / 30 s read timeouts,
 /// at most 10 redirects. An empty `user_agent` becomes `Sounder/<version>`.
 pub(crate) fn build_client(user_agent: &str) -> Result<Client> {
+    build(user_agent, reqwest::redirect::Policy::limited(10))
+}
+
+/// Like [`build_client`], but redirects are only followed to URLs starting with `prefix` (at most
+/// [`RESTRICTED_MAX_REDIRECTS`]): for files whose URL was checked against an allowlist. Any other
+/// redirect ends the request with the 3xx response.
+pub(crate) fn build_restricted_client(user_agent: &str, prefix: &str) -> Result<Client> {
+    let prefix = prefix.to_string();
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        let allowed = !prefix.is_empty() && attempt.url().as_str().starts_with(&prefix);
+        if allowed && attempt.previous().len() <= RESTRICTED_MAX_REDIRECTS { attempt.follow() } else { attempt.stop() }
+    });
+    build(user_agent, policy)
+}
+
+fn build(user_agent: &str, redirects: reqwest::redirect::Policy) -> Result<Client> {
     // reqwest is built with `rustls-no-provider`: install ring as the process default first
     // (a no-op error if another crate already installed one). rustls 0.23.48 deprecated the ring
     // provider only because it lacks post-quantum key exchange; classic X25519/P-256 is fine here,
@@ -32,14 +51,19 @@ pub(crate) fn build_client(user_agent: &str) -> Result<Client> {
         .user_agent(ua)
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::limited(10))
+        .redirect(redirects)
         .build()
         .map_err(|e| ContentError::Network(format!("couldn't create HTTP client: {e}")))
 }
 
-/// `Sounder/<crate version>`.
+/// Error for a redirect the client refused to follow (see [`build_restricted_client`]).
+pub(crate) fn refused_redirect() -> ContentError {
+    ContentError::Unsupported("the server redirected to a location Sounder doesn't download from".into())
+}
+
+/// `Sounder/<crate version> (+<project URL>)`: names the app and how to reach its maintainers.
 pub(crate) fn default_user_agent() -> String {
-    format!("Sounder/{}", env!("CARGO_PKG_VERSION"))
+    format!("Sounder/{} (+https://github.com/NarendraBuilds/sounder)", env!("CARGO_PKG_VERSION"))
 }
 
 /// Map a transport error.
@@ -145,8 +169,22 @@ pub(crate) async fn download_audio(
     max_bytes: u64,
     progress: Option<&ProgressFn>,
 ) -> Result<PathBuf> {
+    download_audio_within(client, url, dest_dir, stem, max_bytes, progress, DOWNLOAD_TIMEOUT).await
+}
+
+/// [`download_audio`] with its own overall time limit (small files: a stalled server shouldn't
+/// hold a download slot for long).
+pub(crate) async fn download_audio_within(
+    client: &Client,
+    url: &Url,
+    dest_dir: &Path,
+    stem: &str,
+    max_bytes: u64,
+    progress: Option<&ProgressFn>,
+    timeout: Duration,
+) -> Result<PathBuf> {
     let fut = download_audio_inner(client, url, dest_dir, stem, max_bytes, progress);
-    match tokio::time::timeout(DOWNLOAD_TIMEOUT, fut).await {
+    match tokio::time::timeout(timeout, fut).await {
         Ok(res) => res,
         Err(_) => Err(ContentError::Network("download timed out".into())),
     }
@@ -169,6 +207,9 @@ async fn download_audio_inner(
     };
     report(None, "Connecting…");
     let mut resp = client.get(url.clone()).send().await.map_err(net_error)?;
+    if resp.status().is_redirection() {
+        return Err(refused_redirect());
+    }
     if !resp.status().is_success() {
         return Err(status_error(&resp));
     }

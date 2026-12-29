@@ -154,7 +154,7 @@ async fn pages_are_cached_until_refreshed() {
     let a = list(&svc).await;
     let b = list(&svc).await;
     assert_eq!(a, b);
-    // Previews and downloads use the cached page too.
+    // Previews use the cached page too (downloads don't read the page at all).
     svc.voice_line_audio(&breeze(), "BreezeHop1.mp3").await.unwrap();
     assert_eq!(server.hits("/api.php").len(), 1);
     let c = svc.agent_voice_lines(&breeze(), true).await.unwrap();
@@ -191,7 +191,8 @@ async fn kill_switch_blocks_listing_previews_and_downloads() {
     let dirs = Dirs::new();
     let svc = service(&dirs, Some(server.url("/feed.json")), endpoints(&server).await);
     // Enabled (bundled registry): the page is listed and cached.
-    assert!(!list(&svc).await.lines.is_empty());
+    let list_lines_while_enabled = list(&svc).await.lines;
+    assert!(!list_lines_while_enabled.is_empty());
 
     server.set("/feed.json", Route::json(r#"{"sources": [{"id": "valorant-wiki", "enabled": false}]}"#));
     let feed = svc.explore_feed(true).await;
@@ -200,13 +201,14 @@ async fn kill_switch_blocks_listing_previews_and_downloads() {
 
     let before = server.requests().len();
     let agent = breeze();
+    let line = list_lines_while_enabled.into_iter().find(|l| l.id == "BreezeHop1.mp3").unwrap();
     let listed = svc.agent_voice_lines(&agent, false).await.unwrap_err();
     assert!(matches!(listed, ContentError::SourceDisabled(ref n) if n.contains("Valorant Wiki")), "{listed:?}");
     let refreshed = svc.agent_voice_lines(&agent, true).await.unwrap_err();
     assert!(matches!(refreshed, ContentError::SourceDisabled(_)), "{refreshed:?}");
     let preview = svc.voice_line_audio(&agent, "BreezeHop1.mp3").await.unwrap_err();
     assert!(matches!(preview, ContentError::SourceDisabled(_)), "{preview:?}");
-    let download = svc.download_voice_line(&agent, "BreezeHop1.mp3", &dirs.downloads()).await.unwrap_err();
+    let download = svc.download_voice_line(&agent, &line, &dirs.downloads()).await.unwrap_err();
     assert!(matches!(download, ContentError::SourceDisabled(_)), "{download:?}");
     assert_eq!(server.requests().len(), before, "nothing is fetched while the source is off");
     assert!(files_in(&dirs.downloads()).is_empty());
@@ -255,9 +257,9 @@ async fn download_carries_provenance_and_tags() {
     let svc = service(&dirs, None, endpoints(&server).await);
     let agent = breeze();
 
-    let (line, dl) = svc.download_voice_line(&agent, "BreezeUltAlly.mp3", &dirs.downloads()).await.unwrap();
-    assert_eq!(line.id, "BreezeUltAlly.mp3");
-    assert_eq!(line.line_type.as_deref(), Some("ultimate"));
+    let lines = list(&svc).await.lines;
+    let line = |id: &str| lines.iter().find(|l| l.id == id).cloned().unwrap();
+    let dl = svc.download_voice_line(&agent, &line("BreezeUltAlly.mp3"), &dirs.downloads()).await.unwrap();
     assert_eq!(std::fs::read(&dl.path).unwrap(), MP3_BYTES);
     assert_eq!(dl.path.extension().and_then(|e| e.to_str()), Some("mp3"));
     assert_eq!(files_in(&dirs.downloads()), vec!["breezeultally.mp3"]);
@@ -277,9 +279,119 @@ async fn download_carries_provenance_and_tags() {
 
     // A web page instead of audio leaves no file behind.
     server.set("/valorant/images/6/6a/BreezeHeadshot.mp3/revision/latest", Route::ok("text/html", "<html>blocked</html>"));
-    let err = svc.download_voice_line(&agent, "BreezeHeadshot.mp3", &dirs.downloads()).await.unwrap_err();
+    let err = svc.download_voice_line(&agent, &line("BreezeHeadshot.mp3"), &dirs.downloads()).await.unwrap_err();
     assert!(matches!(err, ContentError::Unsupported(_)), "{err:?}");
     assert_eq!(files_in(&dirs.downloads()), vec!["breezeultally.mp3"]);
+}
+
+#[tokio::test]
+async fn downloads_use_the_listed_line_without_refetching_the_page() {
+    let server = wiki_server().await;
+    let dirs = Dirs::new();
+    let svc = service(&dirs, None, endpoints(&server).await);
+    let agent = breeze();
+    let lines = list(&svc).await.lines;
+    // The wiki API is down now: a listed line still downloads, and the page isn't asked for.
+    server.set("/api.php", Route::status(503));
+    let hop = lines.iter().find(|l| l.id == "BreezeHop1.mp3").unwrap();
+    let dl = svc.download_voice_line(&agent, hop, &dirs.downloads()).await.unwrap();
+    assert_eq!(std::fs::read(&dl.path).unwrap(), MP3_BYTES);
+    assert_eq!(server.hits("/api.php").len(), 1);
+
+    // A line whose audio isn't under the wiki's audio folder is refused without a request.
+    let mut other = hop.clone();
+    other.audio_url = server.url("/othergame/images/3/3e/OtherGameLine.mp3/revision/latest");
+    let before = server.requests().len();
+    let err = svc.download_voice_line(&agent, &other, &dirs.downloads()).await.unwrap_err();
+    assert!(matches!(err, ContentError::Unsupported(_)), "{err:?}");
+    assert_eq!(server.requests().len(), before);
+}
+
+#[tokio::test]
+async fn redirects_leave_the_audio_folder_only_to_be_refused() {
+    let server = wiki_server().await;
+    let dirs = Dirs::new();
+    let svc = service(&dirs, None, endpoints(&server).await);
+    let agent = breeze();
+    let lines = list(&svc).await.lines;
+    let hop = lines.iter().find(|l| l.id == "BreezeHop1.mp3").unwrap();
+
+    // Off the allowed folder: refused, and the target is never fetched.
+    server.set("/secret", Route::ok("audio/mpeg", MP3_BYTES));
+    server.set("/valorant/images/2/2b/BreezeHop1.mp3/revision/latest", Route::redirect(&server.url("/secret")));
+    let err = svc.voice_line_audio(&agent, "BreezeHop1.mp3").await.unwrap_err();
+    assert!(matches!(err, ContentError::Unsupported(ref m) if m.contains("redirected")), "{err:?}");
+    let err = svc.download_voice_line(&agent, hop, &dirs.downloads()).await.unwrap_err();
+    assert!(matches!(err, ContentError::Unsupported(ref m) if m.contains("redirected")), "{err:?}");
+    assert!(server.hits("/secret").is_empty());
+    assert!(files_in(&dirs.downloads()).is_empty());
+
+    // Within the folder (the CDN moving a file): followed.
+    server.set(
+        "/valorant/images/2/2b/BreezeHop1.mp3/revision/latest",
+        Route::redirect(&server.url("/valorant/images/2/2c/BreezeHop2.mp3/revision/latest")),
+    );
+    assert_eq!(svc.voice_line_audio(&agent, "BreezeHop1.mp3").await.unwrap(), MP3_BYTES);
+    let dl = svc.download_voice_line(&agent, hop, &dirs.downloads()).await.unwrap();
+    assert_eq!(std::fs::read(&dl.path).unwrap(), MP3_BYTES);
+}
+
+/// An `action=parse` answer for `title` with `html` (`{{AUDIO}}` = the audio folder).
+fn answer(server: &Server, title: &str, html: &str) -> String {
+    serde_json::json!({"parse": {"title": title, "text": html.replace("{{AUDIO}}", &server.url("/valorant/")), "sections": []}}).to_string()
+}
+
+#[tokio::test]
+async fn subpages_are_merged_and_replies_belong_to_their_speaker() {
+    let server = wiki_server().await;
+    let main = fixture("wiki_quotes.html")
+        + r#"<p>See also <a href="/wiki/Breeze/Quotes/Storm" title="Breeze/Quotes/Storm">Storm form</a>.</p>"#;
+    server.set("/api.php", Route::json(answer(&server, "Breeze/Quotes", &main)));
+    let storm = r#"
+<h2><span class="mw-headline" id="Abilities">Abilities</span></h2>
+<h3><span class="mw-headline" id="Gale_Force">Gale Force</span></h3>
+<h4><span class="mw-headline" id="Ally_Cast">Ally Cast</span></h4>
+<ul>
+<li><span class="audio-button"><audio data-src="{{AUDIO}}images/9/9a/BreezeStormUltAlly.mp3/revision/latest?cb=1"></audio></span> "Invented storm line."</li>
+<li><span class="audio-button"><audio data-src="{{AUDIO}}images/2/2b/BreezeHop1.mp3/revision/latest?cb=2"></audio></span> "Listed on the main page already."</li>
+</ul>
+<h2><span class="mw-headline" id="Agent-specific_interactions">Agent-specific interactions</span></h2>
+<ul>
+<li><span class="audio-button"><audio data-src="{{AUDIO}}images/9/9b/SageAllyBreezeStormChat.mp3/revision/latest?cb=3"></audio></span> "Demo reply from Sage."</li>
+</ul>"#;
+    server.set("/api.php?page=Breeze/Quotes/Storm", Route::json(answer(&server, "Breeze/Quotes/Storm", storm)));
+    for path in ["images/9/9a/BreezeStormUltAlly.mp3/revision/latest", "images/9/9b/SageAllyBreezeStormChat.mp3/revision/latest"] {
+        server.set(&format!("/valorant/{path}"), Route::ok("audio/mpeg", MP3_BYTES));
+    }
+    let dirs = Dirs::new();
+    let svc = service(&dirs, None, endpoints(&server).await);
+
+    let started = std::time::Instant::now();
+    let page = list(&svc).await;
+    assert!(started.elapsed() >= std::time::Duration::from_millis(900), "subpages are fetched after a pause");
+    let hits = server.hits("/api.php");
+    assert_eq!(hits.len(), 2);
+    assert!(hits[1].query().contains(&("page".to_string(), "Breeze/Quotes/Storm".to_string())), "{:?}", hits[1].query());
+
+    // The main page's lines first, then the subpage's new ones under marked headings.
+    assert_eq!(page.lines.len(), 14);
+    assert_eq!(page.lines.iter().filter(|l| l.id == "BreezeHop1.mp3").count(), 1, "files are listed once");
+    let ult = &page.lines[12];
+    assert_eq!(ult.id, "BreezeStormUltAlly.mp3");
+    assert_eq!(ult.section.join(" > "), "Abilities (Storm) > Gale Force > Ally Cast");
+    assert_eq!(ult.line_type.as_deref(), Some("ultimate"));
+    assert_eq!(ult.speaker_id, None);
+    let reply = &page.lines[13];
+    assert_eq!(reply.section.join(" > "), "Agent-specific interactions (Storm)");
+    assert_eq!(reply.speaker_id.as_deref(), Some("sage"));
+    assert!(page.lines[..12].iter().all(|l| l.speaker_id.is_none()));
+
+    // A reply is tagged and credited as the other agent's line.
+    let dl = svc.download_voice_line(&breeze(), reply, &dirs.downloads()).await.unwrap();
+    let tag = |f: Facet| dl.suggested_tags.get(&f).cloned().unwrap_or_default();
+    assert_eq!(tag(Facet::Agent), ["sage"]);
+    assert_eq!(tag(Facet::Role), ["sentinel"]);
+    assert!(dl.attribution.as_deref().unwrap_or("").starts_with("Sage voice line."), "{:?}", dl.attribution);
 }
 
 #[tokio::test]

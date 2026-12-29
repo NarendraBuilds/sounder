@@ -199,6 +199,9 @@ pub struct VoiceLine {
     pub file_page_url: Option<String>,
     /// Take number when one transcript has several recordings (1-based), else `None`.
     pub take: Option<u32>,
+    /// Agent id of the speaker when it isn't the page's agent (another agent's reply in an
+    /// interaction, e.g. `BrimstoneAllyKAYOChat.mp3` on KAY/O's page is `brimstone`).
+    pub speaker_id: Option<String>,
     /// Library clip imported from this audio URL, if any ("Added").
     pub clip_id: Option<String>,
 }

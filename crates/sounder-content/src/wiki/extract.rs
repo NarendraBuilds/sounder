@@ -15,11 +15,16 @@ use url::Url;
 
 use super::dom::{Dom, Kind, NodeId};
 use crate::files::{audio_extension, percent_decode, title_from_file_name};
+use crate::html::collapse_ws;
 
 /// Elements that hold one line (button + transcript).
 const CONTAINERS: &[&str] = &["li", "td", "th", "dd", "dt", "p", "blockquote"];
 /// Never part of a transcript.
 const SKIP_ELEMENTS: &[&str] = &["sup", "script", "style", "img", "source", "noscript", "ul", "ol", "dl", "table", "figure"];
+/// After a line's own text, these hold a note (a translation, a remark), not more speech.
+const NOTE_ELEMENTS: &[&str] = &["p", "small"];
+/// Most subpages (`<Agent>/Quotes/<Form>`) a quotes page may point at.
+const MAX_SUBPAGES: usize = 3;
 const SKIP_CLASSES: &[&str] = &["mw-editsection", "reference", "mw-ref", "noprint", "mw-cite-backlink"];
 
 /// (lineType value, phrases) matched against one section heading, deepest heading first.
@@ -43,19 +48,51 @@ fn has_phrase(words: &[String], phrase: &str) -> bool {
     !needle.is_empty() && words.windows(needle.len()).any(|w| w.iter().zip(&needle).all(|(a, b)| a == b))
 }
 
+/// `s` without its parenthesised parts (`"Globules (Wingman, Dizzy, Thrash)"` → `"Globules "`).
+fn without_parentheticals(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut depth = 0usize;
+    for c in s.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Does this heading (below the ultimate) say the enemy team *hears* the lines ("Enemy Cast",
+/// "Enemy Recast", "Heard by enemies")? Headings about a target ("Kill detained enemy",
+/// "Enemy Captured", "First enemy enters line of sight") don't.
+fn is_heard_by_enemy(w: &[String]) -> bool {
+    let enemy = |s: &String| s == "enemy" || s == "enemies";
+    match w {
+        [first] => enemy(first),
+        [first, second, ..] if enemy(first) => matches!(second.as_str(), "cast" | "recast" | "hears" | "hear" | "team"),
+        _ => has_phrase(w, "heard by enemy") || has_phrase(w, "heard by enemies") || has_phrase(w, "heard by the enemy"),
+    }
+}
+
 /// The `lineType` facet value for a line under `section` (outermost heading first).
 ///
 /// Under *Abilities*, lines of the agent's ultimate are `ultimate` (or `ultimate-enemy` below an
-/// "Enemy …" heading) and every other ability is `ability-callout`. Elsewhere the deepest heading
-/// that matches [`SECTION_RULES`] wins (Kill → Headshot is `kill`; Radio Commands has none).
+/// "Enemy Cast"-style heading, see [`is_heard_by_enemy`]) and every other ability is
+/// `ability-callout`. A heading that only names the ultimate in parentheses ("Globules (Wingman,
+/// Dizzy, Thrash)") isn't the ultimate's. Elsewhere the deepest heading that matches
+/// [`SECTION_RULES`] wins (Kill → Headshot is `kill`; Radio Commands has none).
 pub(crate) fn line_type(section: &[String], ultimate: Option<&str>) -> Option<&'static str> {
     let segments: Vec<Vec<String>> = section.iter().map(|s| words(s)).collect();
     let in_abilities = segments.first().is_some_and(|w| has_phrase(w, "abilities") || has_phrase(w, "ability"));
     if in_abilities {
         let ult = ultimate.map(words).filter(|w| !w.is_empty()).map(|w| w.join(" "));
-        let ult_at = segments.iter().position(|w| has_phrase(w, "ultimate") || ult.as_deref().is_some_and(|u| has_phrase(w, u)));
+        let names_ult = |raw: &String, w: &[String]| {
+            has_phrase(w, "ultimate") || ult.as_deref().is_some_and(|u| has_phrase(&words(&without_parentheticals(raw)), u))
+        };
+        let ult_at = section.iter().zip(&segments).position(|(raw, w)| names_ult(raw, w));
         return Some(match ult_at {
-            Some(at) if segments[at + 1..].iter().any(|w| has_phrase(w, "enemy")) => "ultimate-enemy",
+            Some(at) if segments[at + 1..].iter().any(|w| is_heard_by_enemy(w)) => "ultimate-enemy",
             Some(_) => "ultimate",
             None => "ability-callout",
         });
@@ -63,14 +100,15 @@ pub(crate) fn line_type(section: &[String], ultimate: Option<&str>) -> Option<&'
     segments.iter().rev().find_map(|w| SECTION_RULES.iter().find(|(_, phrases)| phrases.iter().any(|p| has_phrase(w, p))).map(|(t, _)| *t))
 }
 
-/// When the ultimate's name is unknown: the ability whose subsections include an "Enemy …" one
-/// (only ultimates have lines for the enemy team). The last such ability wins.
+/// When the ultimate's name is unknown: the ability with an "Enemy Cast"-style subsection (only
+/// ultimates have lines for the enemy team). The last such ability wins.
 pub(crate) fn guess_ultimate(sections: &[Vec<String>]) -> Option<String> {
     sections
         .iter()
         .rev()
-        .find(|s| s.len() >= 3 && has_phrase(&words(&s[0]), "abilities") && s[2..].iter().any(|h| has_phrase(&words(h), "enemy")))
-        .map(|s| s[1].clone())
+        .find(|s| s.len() >= 3 && has_phrase(&words(&s[0]), "abilities") && s[2..].iter().any(|h| is_heard_by_enemy(&words(h))))
+        .map(|s| collapse_ws(&without_parentheticals(&s[1])))
+        .filter(|s| !s.is_empty())
 }
 
 /// Absolute URL of `raw` against `base`, without query or fragment (the wiki's `?cb=` cache-buster).
@@ -130,10 +168,19 @@ pub(crate) fn split_camel(s: &str) -> String {
     out
 }
 
+/// A note by the wiki's editors instead of speech (`(For the entire transcription amongst the
+/// agents, see …)`, `(See …)`).
+fn is_editor_note(s: &str) -> bool {
+    let lower = s.to_lowercase();
+    s.starts_with('(') && s.ends_with(')') && (lower.starts_with("(for ") || lower.starts_with("(see "))
+}
+
 fn clean_transcript(raw: &str) -> Option<String> {
-    let text = crate::html::collapse_ws(raw);
-    let text = strip_outer_quotes(text.trim().trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '–' | '—' | '|' | ':')));
-    (!text.is_empty()).then(|| text.to_string())
+    let text = collapse_ws(raw);
+    let text = text.trim().trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '–' | '—' | '|' | ':'));
+    // A trailing "†" marks lines unique to a form (Reyna's Empress, Veto's Evolution).
+    let text = strip_outer_quotes(text.trim_end_matches(|c: char| c == '†' || c.is_whitespace()));
+    (!text.is_empty() && !is_editor_note(text)).then(|| text.to_string())
 }
 
 /// Result of [`extract_lines`].
@@ -145,6 +192,13 @@ pub(crate) struct Extracted {
     pub audio_elements: usize,
     /// Every heading path seen, in order (used to guess the ultimate).
     pub sections: Vec<Vec<String>>,
+    /// The ultimate's name the line types were derived from (given or guessed).
+    pub ultimate: Option<String>,
+    /// Titles of the page's own subpages it links to (`Reyna/Quotes/Empress`: lines of an
+    /// ultimate form kept on their own page), in page order, at most [`MAX_SUBPAGES`].
+    pub subpages: Vec<String>,
+    /// The page was too large or too complex to read completely.
+    pub truncated: bool,
 }
 
 struct Hit {
@@ -165,6 +219,8 @@ struct Extractor<'a> {
     base: &'a Url,
     /// Heading anchor → heading text from the API's `sections` list.
     anchors: HashMap<&'a str, &'a str>,
+    /// Per node: is there an `<audio>` below it? (Computed once, bottom-up.)
+    audio_below: Vec<bool>,
 }
 
 impl Extractor<'_> {
@@ -173,7 +229,11 @@ impl Extractor<'_> {
     }
 
     fn contains_audio(&self, n: NodeId) -> bool {
-        self.dom.find(n, |d| self.dom.is(d, "audio")).is_some()
+        self.audio_below.get(n).copied().unwrap_or(false)
+    }
+
+    fn is_heading_element(&self, n: NodeId) -> bool {
+        self.dom.name(n).is_some_and(|name| matches!(name.as_bytes(), [b'h', b'1'..=b'6']))
     }
 
     fn skipped(&self, n: NodeId) -> bool {
@@ -213,19 +273,30 @@ impl Extractor<'_> {
     }
 
     /// The container's content as text pieces and audio markers. Nested lists/tables (notes,
-    /// translations) and nested containers with their own audio are left out.
+    /// translations), paragraphs after the spoken text (notes) and nested containers with their
+    /// own audio are left out.
     fn pieces(&self, container: NodeId) -> Vec<Piece> {
         let mut out = Vec::new();
+        let mut seen_audio = false;
+        // Some text followed an audio button: a later paragraph is a note, not speech.
+        let mut spoken = false;
         let mut todo: Vec<NodeId> = self.dom.children(container).iter().rev().copied().collect();
         while let Some(n) = todo.pop() {
             match &self.dom.nodes[n].kind {
-                Kind::Text(t) => out.push(Piece::Text(t.clone())),
+                Kind::Text(t) => {
+                    spoken |= seen_audio && !crate::html::decode_entities(t).trim().is_empty();
+                    out.push(Piece::Text(t.clone()));
+                }
                 Kind::Element { name, .. } => {
                     if name == "audio" || name == "video" {
+                        seen_audio = true;
                         out.push(Piece::Audio(n));
                         continue;
                     }
                     if self.skipped(n) || (self.is_container(n) && self.contains_audio(n)) {
+                        continue;
+                    }
+                    if spoken && NOTE_ELEMENTS.contains(&name.as_str()) && !self.contains_audio(n) {
                         continue;
                     }
                     if name == "br" {
@@ -268,30 +339,50 @@ impl Extractor<'_> {
     }
 }
 
-/// Extract the voice lines of a quotes page. `sections` are the API's (anchor, heading text)
-/// pairs; `base` resolves relative links; `audio_prefix` is the allowed audio URL prefix;
+/// A quotes page as the parse API returns it.
+pub(crate) struct Page<'a> {
+    /// The page title (`Jett/Quotes`): links to `<title>/…` are its subpages.
+    pub title: &'a str,
+    pub html: &'a str,
+    /// The API's (anchor, heading text) pairs.
+    pub sections: &'a [(String, String)],
+    /// Resolves relative links.
+    pub base: &'a Url,
+}
+
+/// Extract the voice lines of a quotes page. `audio_prefix` is the allowed audio URL prefix;
 /// `ultimate` is the agent's ultimate ability name, when known. Line types use the ultimate or,
 /// failing that, [`guess_ultimate`].
-pub(crate) fn extract_lines(html: &str, sections: &[(String, String)], base: &Url, audio_prefix: &str, ultimate: Option<&str>) -> Extracted {
-    let dom = Dom::parse(html);
-    let ex = Extractor {
-        dom: &dom,
-        base,
-        anchors: sections.iter().map(|(a, t)| (a.as_str(), t.as_str())).collect(),
-    };
-    let mut out = Extracted::default();
+pub(crate) fn extract_lines(page: &Page<'_>, audio_prefix: &str, ultimate: Option<&str>) -> Extracted {
+    let base = page.base;
+    let dom = Dom::parse(page.html);
+    // Node ids grow from parent to child, so one reverse pass sees every child before its parent.
+    let mut audio_below = vec![false; dom.nodes.len()];
+    for n in (1..dom.nodes.len()).rev() {
+        if (audio_below[n] || dom.is(n, "audio"))
+            && let Some(p) = dom.parent(n)
+        {
+            audio_below[p] = true;
+        }
+    }
+    let ex = Extractor { dom: &dom, base, anchors: page.sections.iter().map(|(a, t)| (a.as_str(), t.as_str())).collect(), audio_below };
+    let mut out = Extracted { truncated: dom.truncated, ..Extracted::default() };
+    let subpage_prefix = format!("{}/", page.title);
     let mut path: Vec<(u8, String)> = Vec::new();
     // (container, hits) in document order.
     let mut groups: Vec<(NodeId, Vec<Hit>)> = Vec::new();
     let mut group_of: HashMap<NodeId, usize> = HashMap::new();
     let mut seen_urls: HashSet<String> = HashSet::new();
 
-    let mut todo: Vec<NodeId> = dom.children(0).iter().rev().copied().collect();
-    while let Some(n) = todo.pop() {
+    // (node, nearest enclosing container).
+    let mut todo: Vec<(NodeId, Option<NodeId>)> = dom.children(0).iter().rev().map(|&c| (c, None)).collect();
+    while let Some((n, container)) = todo.pop() {
         if dom.name(n).is_none() || ex.dom.has_class(n, "mw-editsection") {
             continue;
         }
-        if let Some((level, text)) = ex.heading(n) {
+        // A heading holding an audio button is a line typed as a heading by mistake, not a section.
+        let line_in_heading = ex.is_heading_element(n) && ex.contains_audio(n);
+        if !line_in_heading && let Some((level, text)) = ex.heading(n) {
             while path.last().is_some_and(|(l, _)| *l >= level) {
                 path.pop();
             }
@@ -305,7 +396,7 @@ pub(crate) fn extract_lines(html: &str, sections: &[(String, String)], base: &Ur
             if !is_allowed_audio(&url, audio_prefix) || !seen_urls.insert(url.to_string()) {
                 continue;
             }
-            let container = dom.ancestor(n, |a| ex.is_container(a)).or_else(|| dom.parent(n)).unwrap_or(0);
+            let container = container.or_else(|| dom.parent(n)).unwrap_or(0);
             let hit = Hit { audio: n, url, file_page: ex.file_page(n), section: path.iter().map(|(_, t)| t.clone()).collect() };
             let idx = *group_of.entry(container).or_insert_with(|| {
                 groups.push((container, Vec::new()));
@@ -314,11 +405,20 @@ pub(crate) fn extract_lines(html: &str, sections: &[(String, String)], base: &Ur
             groups[idx].1.push(hit);
             continue;
         }
-        todo.extend(dom.children(n).iter().rev());
+        if dom.is(n, "a")
+            && let Some(sub) = dom.attr(n, "title").map(str::trim).filter(|t| t.len() > subpage_prefix.len() && t.starts_with(&subpage_prefix))
+            && out.subpages.len() < MAX_SUBPAGES
+            && !out.subpages.iter().any(|s| s == sub)
+        {
+            out.subpages.push(sub.to_string());
+        }
+        let inner = if line_in_heading || ex.is_container(n) { Some(n) } else { container };
+        todo.extend(dom.children(n).iter().rev().map(|&c| (c, inner)));
     }
 
     let guessed = guess_ultimate(&out.sections);
     let ultimate = ultimate.filter(|u| !u.trim().is_empty()).map(str::to_string).or(guessed);
+    out.ultimate = ultimate.clone();
     let mut ids: HashSet<String> = HashSet::new();
     for (container, hits) in groups {
         let transcripts = ex.transcripts(container);
@@ -366,6 +466,7 @@ pub(crate) fn extract_lines(html: &str, sections: &[(String, String)], base: &Ur
                 audio_url: h.url.to_string(),
                 file_page_url: h.file_page,
                 take,
+                speaker_id: None,
                 clip_id: None,
             });
         }
@@ -387,6 +488,15 @@ mod tests {
         v.iter().map(|x| x.to_string()).collect()
     }
 
+    fn extract(html: &str) -> Extracted {
+        let base = base();
+        extract_lines(&Page { title: "Test/Quotes", html, sections: &[], base: &base }, PREFIX, None)
+    }
+
+    fn headline(level: u8, text: &str) -> String {
+        format!("<h{level}><span class=\"mw-headline\" id=\"{}\">{text}</span></h{level}>", text.replace(' ', "_"))
+    }
+
     fn button(file: &str) -> String {
         format!(
             r#"<span><span class="audio-button"><span typeof="mw:File"><audio data-src="{PREFIX}images/a/ab/{file}/revision/latest?cb=1" controls=""><a href="https://valorant.fandom.com/wiki/File:{file}">https://valorant.fandom.com/wiki/File:{file}</a></audio></span></span><sup><a href="/wiki/File:{file}">&#160;&#160;</a></sup></span>"#
@@ -404,6 +514,21 @@ mod tests {
             (&["Abilities", "Gale Force", "Enemy Cast"], Some("ultimate-enemy")),
             (&["Abilities", "Gale Force", "Kill"], Some("ultimate")),
             (&["Abilities", "Gust", "Kill"], Some("ability-callout")),
+            // Headings below the ultimate about a target, not about who hears the line.
+            (&["Abilities", "Gale Force", "Kill detained enemy"], Some("ultimate")),
+            (&["Abilities", "Gale Force", "First enemy enters line of sight"], Some("ultimate")),
+            (&["Abilities", "Gale Force", "Enemy Captured"], Some("ultimate")),
+            (&["Abilities", "Gale Force", "Afflicted enemy"], Some("ultimate")),
+            (&["Abilities", "Gale Force", "Enemy Recast"], Some("ultimate-enemy")),
+            (&["Abilities", "Gale Force", "Heard by enemies"], Some("ultimate-enemy")),
+            (&["Abilities", "Gale Force", "Enemy"], Some("ultimate-enemy")),
+            // Headings that only list the ultimate in parentheses.
+            (&["Abilities", "Puffs (Gust, Gale Force)", "Picking up Gust"], Some("ability-callout")),
+            (&["Abilities", "Energy (Hop, Gale Force)", "Depleted"], Some("ability-callout")),
+            (&["Abilities", "Whispers (Gust and Gale Force)"], Some("ability-callout")),
+            // Subpage lines ("Abilities (<form>)").
+            (&["Abilities (Squall)", "Gale Force", "Enemy Cast"], Some("ultimate-enemy")),
+            (&["Abilities (Gale Force)", "Gust", "Cast"], Some("ability-callout")),
             (&["Buy Phase", "Match Start", "Attacking"], Some("match-end")),
             (&["Buy Phase", "Round Start", "Last round won", "While in the lead"], Some("round-start")),
             (&["Buy Phase", "Shop", "Let's Buy…"], Some("round-start")),
@@ -441,6 +566,9 @@ mod tests {
         let sections = vec![s(&["Abilities"]), s(&["Abilities", "Gust", "Cast"]), s(&["Abilities", "Gale Force", "Enemy Cast"]), s(&["Kill"])];
         assert_eq!(guess_ultimate(&sections).as_deref(), Some("Gale Force"));
         assert_eq!(guess_ultimate(&[s(&["Abilities", "Gust", "Cast"])]), None);
+        // A target heading is no hint; the parenthetical of a heading isn't part of the name.
+        assert_eq!(guess_ultimate(&[s(&["Abilities", "Gust", "Kill detained enemy"])]), None);
+        assert_eq!(guess_ultimate(&[s(&["Abilities", "Gale Force (Ultimate)", "Enemy Cast"])]).as_deref(), Some("Gale Force"));
     }
 
     #[test]
@@ -477,6 +605,95 @@ mod tests {
         assert_eq!(clean_transcript(" \u{a0} ").as_deref(), None);
         assert_eq!(clean_transcript("– \"Dash first\"").as_deref(), Some("Dash first"));
         assert_eq!(clean_transcript("\"Cut off—\"").as_deref(), Some("Cut off—"));
+        // "†" marks a line unique to a form; it isn't part of the line.
+        assert_eq!(clean_transcript("\"Invented unique line.\"†").as_deref(), Some("Invented unique line."));
+        assert_eq!(clean_transcript("\"Invented unique line.\" † ").as_deref(), Some("Invented unique line."));
+        // Editor notes are no transcript; stage directions are.
+        assert_eq!(clean_transcript("(For the full exchange, see Demo/Lore.)"), None);
+        assert_eq!(clean_transcript("(see Demo/Lore)"), None);
+        assert_eq!(clean_transcript("(sighs)").as_deref(), Some("(sighs)"));
+    }
+
+    #[test]
+    fn notes_after_the_spoken_text_are_left_out() {
+        let html = format!(
+            "{}<table><tr><td>{} \"Invented line, friend!\"\n<p>(Demo: an invented translation)\n</p></td><td>{}<p>\"Invented line in a paragraph.\"</p></td></tr></table><ul><li>{} <small>(Invented editor remark)</small></li></ul>",
+            headline(2, "Interactions"),
+            button("N1.mp3"),
+            button("N2.mp3"),
+            button("N3.mp3"),
+        );
+        let ex = extract(&html);
+        let got: Vec<_> = ex.lines.iter().map(|l| (l.id.as_str(), l.transcript.as_deref())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("N1.mp3", Some("Invented line, friend!")),
+                ("N2.mp3", Some("Invented line in a paragraph.")),
+                ("N3.mp3", Some("(Invented editor remark)")),
+            ]
+        );
+    }
+
+    #[test]
+    fn editor_notes_fall_back_to_the_section_and_file_name() {
+        let html = format!(
+            "{}<ul><li>{} <i>(For the full exchange amongst the agents, see <a href=\"/wiki/Demo/Lore\">Demo/Lore</a>.)</i></li></ul>",
+            headline(2, "Audio Logs"),
+            button("DemoAudioLog1.mp3")
+        );
+        let ex = extract(&html);
+        assert_eq!(ex.lines.len(), 1);
+        assert_eq!(ex.lines[0].transcript, None);
+        assert_eq!(ex.lines[0].name, "Audio Logs – Demo Audio Log 1");
+    }
+
+    #[test]
+    fn audio_inside_a_heading_is_a_line_of_the_section_above() {
+        let html = format!(
+            "{}{}{}<ul><li>{} \"Invented enemy line.\"</li></ul><h4><span class=\"mw-headline\" id=\"x\">{} \"Invented line in a heading.\"</span></h4>{}<ul><li>{} \"Invented kill.\"</li></ul>",
+            headline(2, "Abilities"),
+            headline(3, "Gale Force"),
+            headline(4, "Enemy Cast"),
+            button("BreezeUltEnemy1.mp3"),
+            button("BreezeUltEnemy2.mp3"),
+            headline(2, "Kill"),
+            button("BreezeKill.mp3"),
+        );
+        let ex = extract(&html);
+        let got: Vec<_> = ex.lines.iter().map(|l| (l.id.as_str(), l.transcript.as_deref(), l.section.join(" > "), l.line_type.as_deref())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("BreezeUltEnemy1.mp3", Some("Invented enemy line."), "Abilities > Gale Force > Enemy Cast".to_string(), Some("ultimate-enemy")),
+                ("BreezeUltEnemy2.mp3", Some("Invented line in a heading."), "Abilities > Gale Force > Enemy Cast".to_string(), Some("ultimate-enemy")),
+                ("BreezeKill.mp3", Some("Invented kill."), "Kill".to_string(), Some("kill")),
+            ]
+        );
+        assert_eq!(ex.ultimate.as_deref(), Some("Gale Force"));
+        assert_eq!(ex.sections.len(), 4);
+    }
+
+    #[test]
+    fn collects_links_to_the_pages_own_subpages() {
+        let html = concat!(
+            "<p>Main article: <a href=\"/wiki/Test/Quotes/Storm#Storm\" title=\"Test/Quotes/Storm\">Test/Quotes/Storm</a></p>",
+            "<a href=\"/wiki/Other/Quotes/Storm\" title=\"Other/Quotes/Storm\">another agent's</a>",
+            "<a title=\"Test/Quotes/Storm\">again</a><a title=\"Test/Quotes/\">empty</a><a title=\"Test/Quotes\">itself</a>",
+            "<a title=\"Test/Quotes/Calm\">1</a><a title=\"Test/Quotes/Breeze\">2</a><a title=\"Test/Quotes/Gust\">3</a>",
+        );
+        let ex = extract(html);
+        assert_eq!(ex.subpages, vec!["Test/Quotes/Storm", "Test/Quotes/Calm", "Test/Quotes/Breeze"]);
+        assert!(ex.lines.is_empty());
+        assert!(!ex.truncated);
+    }
+
+    #[test]
+    fn oversized_pages_are_reported_as_truncated() {
+        let html = format!("{}<ul><li>{} \"Invented.\"</li></ul>{}", headline(2, "Kill"), button("K.mp3"), "<i>".repeat(super::super::dom::MAX_NODES));
+        let ex = extract(&html);
+        assert!(ex.truncated);
+        assert_eq!(ex.lines.len(), 1);
     }
 
     #[test]
@@ -497,7 +714,7 @@ mod tests {
             button("S1.mp3"),
             button("S2.mp3")
         );
-        let ex = extract_lines(&html, &[], &base(), PREFIX, None);
+        let ex = extract(&html);
         let got: Vec<_> = ex.lines.iter().map(|l| (l.id.as_str(), l.name.as_str(), l.transcript.as_deref(), l.take)).collect();
         assert_eq!(
             got,

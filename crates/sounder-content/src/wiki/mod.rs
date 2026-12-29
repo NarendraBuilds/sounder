@@ -7,11 +7,18 @@
 //!
 //! * Lines are extracted in page order (see [`extract`]); only `<audio>` URLs under
 //!   [`Endpoints::valorant_wiki_audio`](crate::Endpoints) (`https://static.wikia.nocookie.net/valorant/`)
-//!   are kept, each once.
+//!   are kept, each once. Parsing runs on a blocking thread and is bounded (see [`dom`]).
+//! * Lines kept on the page's own subpages (Reyna's `Reyna/Quotes/Empress`: the ultimate form's
+//!   lines) are fetched too, one request per second, and listed after the page's own lines with
+//!   the subpage named in their top heading ("Abilities (Empress)").
+//! * A line whose file is named after another agent (`BrimstoneAllyKAYOChat.mp3` on KAY/O's page)
+//!   is that agent's ([`VoiceLine::speaker_id`]) and is tagged with that agent.
 //! * Parsed pages are cached in memory for 30 minutes (8 pages at most).
-//! * Callers pass line *ids*; audio is only downloaded from URLs this module extracted, never from
-//!   a URL supplied by the UI.
-//! * The registry kill-switch (`enabled: false`) blocks listing, previews and downloads.
+//! * Previews take line *ids*; downloads take the lines listed by this module. Audio is only
+//!   fetched from URLs under the audio prefix (checked again before every request, redirects
+//!   included), never from a URL supplied by the UI.
+//! * The registry kill-switch (`enabled: false`) blocks listing, previews and downloads. Shipped
+//!   builds use the bundled registry, so flipping it there needs an app update.
 //!
 //! The audio is © Riot Games: personal use, downloaded from the wiki's CDN to the user's PC,
 //! never hosted by Sounder.
@@ -19,7 +26,7 @@
 pub(crate) mod dom;
 pub(crate) mod extract;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,7 +38,7 @@ use url::Url;
 use crate::files::{looks_like_text_document, sanitize_stem, sniff_audio};
 use crate::html::{collapse_ws, decode_entities, strip_tags};
 use crate::rights::rights_notice;
-use crate::{ContentError, ContentService, DownloadedAudio, Result, http};
+use crate::{ContentError, ContentService, DownloadedAudio, Endpoints, Result, http};
 
 /// Registry id of the Valorant Wiki (`data/sources.yaml`).
 pub const SOURCE_ID: &str = "valorant-wiki";
@@ -40,7 +47,12 @@ pub const MAX_VOICE_LINE_BYTES: u64 = 8 * 1024 * 1024;
 
 const PAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 const PAGE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Preview requests (connect → whole body).
 const AUDIO_TIMEOUT: Duration = Duration::from_secs(30);
+/// Downloading one line for import: a stalled server mustn't hold a download slot for minutes.
+const LINE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+/// Pause before each subpage request (the wiki is read at about one request per second).
+const SUBPAGE_DELAY: Duration = Duration::from_secs(1);
 const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const CACHE_MAX_PAGES: usize = 8;
 const ROLES: &[&str] = &["duelist", "initiator", "controller", "sentinel"];
@@ -73,9 +85,56 @@ pub fn voice_line_key(url: &str) -> String {
     }
 }
 
-/// Tags for an imported line: `category: valorant`, the agent, its role, the line type and
+/// The allowed audio prefix of `endpoints`, normalized (absolute, ending in `/`; empty when invalid,
+/// which allows nothing).
+pub(crate) fn audio_prefix(endpoints: &Endpoints) -> String {
+    match Url::parse(endpoints.valorant_wiki_audio.trim()) {
+        Ok(u) if u.as_str().ends_with('/') => u.to_string(),
+        Ok(u) => format!("{u}/"),
+        Err(_) => String::new(),
+    }
+}
+
+/// The agent speaking a line when it's another agent than the page's: Riot names interaction
+/// files after the speaker, then `Ally`/`Enemy` (`BrimstoneAllyKAYOChat.mp3` on KAY/O's page is
+/// Brimstone's reply). Matched against the bundled agents; the longest name wins.
+fn line_speaker(audio_url: &str, page_agent_id: &str) -> Option<String> {
+    let file = Url::parse(audio_url).ok().and_then(|u| extract::audio_file_name(&u))?;
+    crate::data::bundled_agents()
+        .iter()
+        .filter(|a| a.id != page_agent_id)
+        .filter_map(|a| {
+            let name: String = wiki_agent_title(&a.id, &a.name)?.chars().filter(|c| c.is_alphanumeric()).collect();
+            let rest = file.strip_prefix(name.as_str())?;
+            (!name.is_empty() && (rest.starts_with("Ally") || rest.starts_with("Enemy"))).then(|| (name.len(), a.id.clone()))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, id)| id)
+}
+
+/// The agent whose voice `line` is: its [`VoiceLine::speaker_id`] when that's a known agent,
+/// else the page's `agent`.
+fn speaker<'a>(agent: &'a ValorantAgent, line: &VoiceLine) -> &'a ValorantAgent {
+    line.speaker_id
+        .as_deref()
+        .filter(|id| *id != agent.id)
+        .and_then(|id| crate::data::bundled_agents().iter().find(|a| a.id == id))
+        .unwrap_or(agent)
+}
+
+/// Should an imported line carry the fair-play `misleading` flag (PRD §8.2)? Spike lines
+/// ("Spike planted", "Spike spotted A") and ping/"spotted" callouts sound like real game
+/// information to teammates.
+pub fn voice_line_misleading(line: &VoiceLine) -> bool {
+    line.line_type.as_deref() == Some("spike")
+        || line.section.iter().any(|s| extract::words(s).iter().any(|w| matches!(w.as_str(), "ping" | "pings" | "spotted")))
+}
+
+/// Tags for an imported line: `category: valorant`, the speaking agent (the page's agent, or the
+/// other agent of an interaction, see [`VoiceLine::speaker_id`]), its role, the line type and
 /// `language: en` (the quotes pages are the English voice-over).
 pub fn voice_line_tags(agent: &ValorantAgent, line: &VoiceLine) -> BTreeMap<Facet, Vec<String>> {
+    let agent = speaker(agent, line);
     let mut tags = BTreeMap::new();
     tags.insert(Facet::Category, vec!["valorant".to_string()]);
     tags.insert(Facet::Agent, vec![agent.id.clone()]);
@@ -188,20 +247,21 @@ impl ContentService {
 
     /// The allowed audio prefix, normalized (absolute, ending in `/`).
     fn wiki_audio_prefix(&self) -> String {
-        match Url::parse(self.endpoints.valorant_wiki_audio.trim()) {
-            Ok(u) if u.as_str().ends_with('/') => u.to_string(),
-            Ok(u) => format!("{u}/"),
-            Err(_) => String::new(),
-        }
+        audio_prefix(&self.endpoints)
     }
 
-    async fn fetch_wiki_lines(&self, agent: &ValorantAgent, title: &str, source: &SourceInfo) -> Result<AgentVoiceLines> {
-        let page_title = format!("{title}/Quotes");
+    /// The article URL of `page_title`.
+    fn wiki_page_url(&self, page_title: &str) -> Result<Url> {
+        self.wiki_api()?.join(&format!("/wiki/{}", page_title.replace(' ', "_"))).map_err(|e| ContentError::Parse(e.to_string()))
+    }
+
+    /// Fetch and read one quotes page (or subpage). `Ok(None)` when it doesn't exist.
+    async fn fetch_quotes(&self, page_title: &str, ultimate: Option<String>) -> Result<Option<extract::Extracted>> {
+        let page_url = self.wiki_page_url(page_title)?;
         let mut api = self.wiki_api()?;
-        let page_url = api.join(&format!("/wiki/{}", page_title.replace(' ', "_"))).map_err(|e| ContentError::Parse(e.to_string()))?;
         api.query_pairs_mut()
             .append_pair("action", "parse")
-            .append_pair("page", &page_title)
+            .append_pair("page", page_title)
             .append_pair("prop", "text|sections")
             .append_pair("format", "json")
             .append_pair("formatversion", "2")
@@ -210,20 +270,47 @@ impl ContentService {
             .append_pair("disabletoc", "1")
             .append_pair("disablelimitreport", "1");
         let text = http::get_text(&self.client, api.as_str(), PAGE_MAX_BYTES, PAGE_TIMEOUT, &[("Accept", "application/json")]).await?;
-        let lines = match parse_api_response(&text)? {
-            None => Vec::new(),
-            Some(page) => {
-                let prefix = self.wiki_audio_prefix();
-                let ex = extract::extract_lines(&page.html, &page.sections, &page_url, &prefix, ultimate_name(agent));
-                if ex.lines.is_empty() && ex.audio_elements > 0 {
-                    return Err(ContentError::Parse(format!(
-                        "the {page_title} page has {} audio players but none Sounder can read",
-                        ex.audio_elements
-                    )));
+        let Some(page) = parse_api_response(&text)? else { return Ok(None) };
+        let (prefix, title) = (self.wiki_audio_prefix(), page_title.to_string());
+        // CPU work (milliseconds for a real page, bounded for broken ones): off the async workers.
+        let ex = tokio::task::spawn_blocking(move || {
+            let page = extract::Page { title: &title, html: &page.html, sections: &page.sections, base: &page_url };
+            extract::extract_lines(&page, &prefix, ultimate.as_deref())
+        })
+        .await
+        .map_err(|e| ContentError::Parse(format!("reading the {page_title} page failed ({e})")))?;
+        if ex.truncated {
+            return Err(ContentError::Parse(format!("the {page_title} page is too large or too deeply nested to read")));
+        }
+        if ex.lines.is_empty() && ex.audio_elements > 0 {
+            return Err(ContentError::Parse(format!(
+                "the {page_title} page has {} audio players but none Sounder can read",
+                ex.audio_elements
+            )));
+        }
+        Ok(Some(ex))
+    }
+
+    async fn fetch_wiki_lines(&self, agent: &ValorantAgent, title: &str, source: &SourceInfo) -> Result<AgentVoiceLines> {
+        let page_title = format!("{title}/Quotes");
+        let page_url = self.wiki_page_url(&page_title)?;
+        let mut lines = Vec::new();
+        if let Some(main) = self.fetch_quotes(&page_title, ultimate_name(agent).map(str::to_string)).await? {
+            lines = main.lines;
+            for sub in &main.subpages {
+                tokio::time::sleep(SUBPAGE_DELAY).await;
+                match self.fetch_quotes(sub, main.ultimate.clone()).await {
+                    Ok(Some(ex)) => merge_subpage(&mut lines, sub, ex.lines, main.ultimate.as_deref()),
+                    Ok(None) => {}
+                    // An unreadable subpage shouldn't hide the page's own lines.
+                    Err(ContentError::Parse(m)) => tracing::warn!("skipping wiki subpage {sub}: {m}"),
+                    Err(e) => return Err(e),
                 }
-                ex.lines
             }
-        };
+        }
+        for line in &mut lines {
+            line.speaker_id = line_speaker(&line.audio_url, &agent.id);
+        }
         Ok(AgentVoiceLines {
             agent_id: agent.id.clone(),
             agent_name: agent.name.clone(),
@@ -245,18 +332,23 @@ impl ContentService {
         Ok((source, page))
     }
 
-    /// One line of the (cached) page plus the validated audio URL.
-    async fn wiki_line(&self, agent: &ValorantAgent, line_id: &str) -> Result<(SourceInfo, Arc<AgentVoiceLines>, VoiceLine, Url)> {
-        let (source, page) = self.wiki_page(agent, false).await?;
+    /// The line's audio URL, when it's under the allowed audio prefix.
+    fn allowed_audio_url(&self, line: &VoiceLine) -> Result<Url> {
+        Url::parse(&line.audio_url)
+            .ok()
+            .filter(|u| extract::is_allowed_audio(u, &self.wiki_audio_prefix()))
+            .ok_or_else(|| ContentError::Unsupported("this voice line isn't hosted on the Valorant Wiki".into()))
+    }
+
+    /// The validated audio URL of one line of the (cached) page.
+    async fn wiki_line_url(&self, agent: &ValorantAgent, line_id: &str) -> Result<Url> {
+        let (_, page) = self.wiki_page(agent, false).await?;
         let line = page
             .lines
             .iter()
             .find(|l| l.id == line_id)
-            .cloned()
             .ok_or_else(|| ContentError::Unsupported(format!("{line_id} is no longer on {}'s quotes page", agent.name)))?;
-        let url = Url::parse(&line.audio_url).ok().filter(|u| extract::is_allowed_audio(u, &self.wiki_audio_prefix()));
-        let url = url.ok_or_else(|| ContentError::Unsupported("this voice line isn't hosted on the Valorant Wiki".into()))?;
-        Ok((source, page, line, url))
+        self.allowed_audio_url(line)
     }
 
     pub(crate) async fn agent_voice_lines_impl(&self, agent: &ValorantAgent, refresh: bool) -> Result<AgentVoiceLines> {
@@ -265,8 +357,12 @@ impl ContentService {
     }
 
     pub(crate) async fn voice_line_audio_impl(&self, agent: &ValorantAgent, line_id: &str) -> Result<Vec<u8>> {
-        let (_, _, _, url) = self.wiki_line(agent, line_id).await?;
-        let mut resp = http::send(self.client.get(url), AUDIO_TIMEOUT).await?;
+        let url = self.wiki_line_url(agent, line_id).await?;
+        let mut resp = http::send(self.wiki_audio_client.get(url), AUDIO_TIMEOUT).await?;
+        // The client only follows redirects within the prefix; check the final URL anyway.
+        if resp.status().is_redirection() || !extract::is_allowed_audio(resp.url(), &self.wiki_audio_prefix()) {
+            return Err(http::refused_redirect());
+        }
         if !resp.status().is_success() {
             return Err(http::status_error(&resp));
         }
@@ -282,21 +378,51 @@ impl ContentService {
         Ok(body)
     }
 
-    pub(crate) async fn download_voice_line_impl(&self, agent: &ValorantAgent, line_id: &str, dest_dir: &Path) -> Result<(VoiceLine, DownloadedAudio)> {
-        let (source, page, line, url) = self.wiki_line(agent, line_id).await?;
+    pub(crate) async fn download_voice_line_impl(&self, agent: &ValorantAgent, line: &VoiceLine, dest_dir: &Path) -> Result<DownloadedAudio> {
+        let source = self.wiki_source()?;
+        let url = self.allowed_audio_url(line)?;
+        let title = wiki_agent_title(&agent.id, &agent.name)
+            .ok_or_else(|| ContentError::Unsupported(format!("no wiki page is known for agent {:?}", agent.id)))?;
+        let page_url = self.wiki_page_url(&format!("{title}/Quotes"))?;
         let file = extract::audio_file_name(&url).unwrap_or_else(|| line.id.clone());
         let stem = sanitize_stem(file.rsplit_once('.').map_or(file.as_str(), |(s, _)| s));
-        let path = http::download_audio(&self.client, &url, dest_dir, &stem, MAX_VOICE_LINE_BYTES, None).await?;
-        let download = DownloadedAudio {
+        let path =
+            http::download_audio_within(&self.wiki_audio_client, &url, dest_dir, &stem, MAX_VOICE_LINE_BYTES, None, LINE_DOWNLOAD_TIMEOUT).await?;
+        Ok(DownloadedAudio {
             path,
             title: Some(line.name.clone()),
             source_id: SOURCE_ID.into(),
             source_url: line.audio_url.clone(),
             license: source.license,
-            attribution: Some(voice_line_attribution(&agent.name, &line, &page.page_url)),
-            suggested_tags: voice_line_tags(agent, &line),
-        };
-        Ok((line, download))
+            attribution: Some(voice_line_attribution(&speaker(agent, line).name, line, page_url.as_str())),
+            suggested_tags: voice_line_tags(agent, line),
+        })
+    }
+}
+
+/// Add a subpage's lines (`Reyna/Quotes/Empress`) after the page's own: each audio file once,
+/// under a top heading that names the subpage ("Abilities (Empress)", typed again with the page's
+/// ultimate), with ids that stay unique.
+fn merge_subpage(lines: &mut Vec<VoiceLine>, subpage: &str, extra: Vec<VoiceLine>, ultimate: Option<&str>) {
+    let label = subpage.rsplit('/').next().unwrap_or(subpage).trim();
+    let mut urls: HashSet<String> = lines.iter().map(|l| l.audio_url.clone()).collect();
+    let mut ids: HashSet<String> = lines.iter().map(|l| l.id.clone()).collect();
+    for mut line in extra {
+        if !urls.insert(line.audio_url.clone()) {
+            continue;
+        }
+        match line.section.first_mut() {
+            Some(top) => *top = format!("{top} ({label})"),
+            None => line.section.push(label.to_string()),
+        }
+        line.line_type = extract::line_type(&line.section, ultimate).map(str::to_string);
+        let base = line.id.clone();
+        let mut k = 2;
+        while !ids.insert(line.id.clone()) {
+            line.id = format!("{base}~{k}");
+            k += 1;
+        }
+        lines.push(line);
     }
 }
 
@@ -344,6 +470,7 @@ mod tests {
             audio_url: "https://static.wikia.nocookie.net/valorant/images/a/ab/L.mp3/revision/latest".into(),
             file_page_url: Some("https://valorant.fandom.com/wiki/File:L.mp3".into()),
             take: None,
+            speaker_id: None,
             clip_id: None,
         };
         let tags = voice_line_tags(&a, &line);
@@ -358,6 +485,82 @@ mod tests {
         let attr = voice_line_attribution("Jett", &line, "https://valorant.fandom.com/wiki/Jett/Quotes");
         assert!(attr.contains("© Riot Games") && attr.contains("File:L.mp3") && attr.contains("personal use"), "{attr}");
         assert_eq!(ultimate_name(&a), Some("Gale Force"));
+    }
+
+    fn line_at(file: &str, section: &[&str], line_type: Option<&str>) -> VoiceLine {
+        VoiceLine {
+            id: file.into(),
+            name: file.into(),
+            transcript: None,
+            section: section.iter().map(|s| s.to_string()).collect(),
+            line_type: line_type.map(str::to_string),
+            audio_url: format!("https://static.wikia.nocookie.net/valorant/images/a/ab/{file}/revision/latest"),
+            file_page_url: None,
+            take: None,
+            speaker_id: None,
+            clip_id: None,
+        }
+    }
+
+    #[test]
+    fn other_agents_replies_are_theirs() {
+        let url = |f: &str| line_at(f, &[], None).audio_url;
+        assert_eq!(line_speaker(&url("BrimstoneAllyKAYOChat1.mp3"), "kay-o").as_deref(), Some("brimstone"));
+        assert_eq!(line_speaker(&url("KAYOAllyBreezeChat.mp3"), "breeze").as_deref(), Some("kay-o"));
+        assert_eq!(line_speaker(&url("SageEnemyBreezeKill.mp3"), "breeze").as_deref(), Some("sage"));
+        // The page's own agent, other names and files without Ally/Enemy after the name.
+        assert_eq!(line_speaker(&url("SageAllyJettChat.mp3"), "sage"), None);
+        assert_eq!(line_speaker(&url("BreezeAllySageChat.mp3"), "breeze"), None);
+        assert_eq!(line_speaker(&url("VoicemailBrimstone01.mp3"), "brimstone"), None);
+        assert_eq!(line_speaker(&url("SageUltAllyCast.mp3"), "breeze"), None);
+        assert_eq!(line_speaker("not a url", "breeze"), None);
+
+        let breeze = agent("breeze", "Breeze");
+        let reply = VoiceLine { speaker_id: Some("sage".into()), ..line_at("SageAllyBreezeChat.mp3", &["Interactions"], Some("agent-interaction")) };
+        let tags = voice_line_tags(&breeze, &reply);
+        assert_eq!(tags[&Facet::Agent], vec!["sage"]);
+        assert_eq!(tags[&Facet::Role], vec!["sentinel"]);
+        assert_eq!(tags[&Facet::LineType], vec!["agent-interaction"]);
+        // An unknown speaker id keeps the page's agent.
+        let unknown = VoiceLine { speaker_id: Some("nobody".into()), ..reply };
+        assert_eq!(voice_line_tags(&breeze, &unknown)[&Facet::Agent], vec!["breeze"]);
+    }
+
+    #[test]
+    fn spike_and_ping_lines_are_misleading() {
+        assert!(voice_line_misleading(&line_at("A.mp3", &["Spike", "Planted"], Some("spike"))));
+        assert!(voice_line_misleading(&line_at("B.mp3", &["Pings", "Enemy spotted"], None)));
+        assert!(voice_line_misleading(&line_at("C.mp3", &["Radio", "Spotted"], None)));
+        assert!(!voice_line_misleading(&line_at("D.mp3", &["Kill", "Headshot"], Some("kill"))));
+        assert!(!voice_line_misleading(&line_at("E.mp3", &["Abilities", "Gale Force", "Ally Cast"], Some("ultimate"))));
+        assert!(!voice_line_misleading(&line_at("F.mp3", &["Shopping"], None)));
+    }
+
+    #[test]
+    fn subpage_lines_follow_under_marked_headings() {
+        let mut lines = vec![line_at("BreezeKill.mp3", &["Kill"], Some("kill")), line_at("Shared.mp3", &["Kill"], Some("kill"))];
+        let extra = vec![
+            line_at("BreezeStormCast.mp3", &["Abilities", "Gale Force", "Ally Cast"], None),
+            line_at("BreezeStormEnemy.mp3", &["Abilities", "Gale Force", "Enemy Cast"], None),
+            line_at("BreezeStormHop.mp3", &["Abilities", "Hop", "Cast"], None),
+            line_at("Shared.mp3", &["Kill"], Some("kill")),
+            VoiceLine { audio_url: "https://static.wikia.nocookie.net/valorant/images/b/bc/BreezeKill.mp3/revision/latest".into(), ..line_at("BreezeKill.mp3", &["Kill"], None) },
+            line_at("BreezeStormIntro.mp3", &[], None),
+        ];
+        merge_subpage(&mut lines, "Breeze/Quotes/Storm", extra, Some("Gale Force"));
+        let got: Vec<_> = lines.iter().map(|l| (l.id.as_str(), l.section.join(" > "), l.line_type.as_deref())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("BreezeKill.mp3", "Kill".to_string(), Some("kill")),
+                ("Shared.mp3", "Kill".to_string(), Some("kill")),
+                ("BreezeStormCast.mp3", "Abilities (Storm) > Gale Force > Ally Cast".to_string(), Some("ultimate")),
+                ("BreezeStormEnemy.mp3", "Abilities (Storm) > Gale Force > Enemy Cast".to_string(), Some("ultimate-enemy")),
+                ("BreezeStormHop.mp3", "Abilities (Storm) > Hop > Cast".to_string(), Some("ability-callout")),
+                ("BreezeKill.mp3~2", "Kill (Storm)".to_string(), Some("kill")),
+                ("BreezeStormIntro.mp3", "Storm".to_string(), None),
+            ]
+        );
     }
 
     #[test]

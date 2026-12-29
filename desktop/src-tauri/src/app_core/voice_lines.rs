@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use parking_lot::Mutex;
-use sounder_content::{ContentError, ContentService, DownloadedAudio, voice_line_key, voice_line_tags};
+use sounder_content::{ContentError, ContentService, DownloadedAudio, voice_line_key, voice_line_misleading, voice_line_tags};
 use sounder_model::{
     AgentVoiceLines, ClipPatch, Facet, ImportOptions, ValorantAgent, VoiceLine, VoiceLineImportSummary, VoiceLineProgress,
     VoiceLineResult, VoiceLineStatus,
@@ -83,19 +83,21 @@ pub(super) fn wiki_error(e: ContentError) -> CoreError {
 }
 
 /// Import options for a downloaded line: its name, provenance and tags, auto-tagging on (content
-/// rating, loudness).
-pub(super) fn voice_line_options(download: &DownloadedAudio) -> ImportOptions {
-    merge_download_options(ImportOptions { auto_tag: true, ..ImportOptions::default() }, download)
+/// rating, loudness), silence trimmed when Settings → Library says so (like every other import).
+pub(super) fn voice_line_options(download: &DownloadedAudio, trim_silence: bool) -> ImportOptions {
+    merge_download_options(ImportOptions { auto_tag: true, trim_silence, ..ImportOptions::default() }, download)
 }
 
-/// What to change after the import: the full transcript, and the line's own tags instead of the
-/// auto-tagger's guesses for [`REPLACED_FACETS`] (cleared where the line has no value).
+/// What to change after the import: the full transcript, the line's own tags instead of the
+/// auto-tagger's guesses for [`REPLACED_FACETS`] (cleared where the line has no value), and the
+/// fair-play `misleading` flag for lines that sound like real game callouts (spike, pings).
 pub(super) fn voice_line_patch(agent: &ValorantAgent, line: &VoiceLine) -> ClipPatch {
     let mut tags: BTreeMap<Facet, Vec<String>> = voice_line_tags(agent, line);
     for facet in REPLACED_FACETS {
         tags.entry(*facet).or_default();
     }
-    ClipPatch { transcript: line.transcript.clone(), tags: Some(tags), ..ClipPatch::default() }
+    let misleading = voice_line_misleading(line).then_some(true);
+    ClipPatch { transcript: line.transcript.clone(), tags: Some(tags), misleading, ..ClipPatch::default() }
 }
 
 fn line_result(line_id: &str, status: VoiceLineStatus, clip_id: Option<String>, error: Option<String>) -> VoiceLineResult {

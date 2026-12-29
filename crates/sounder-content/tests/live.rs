@@ -64,11 +64,11 @@ async fn myinstants_instant_page_downloads() {
 
 #[tokio::test]
 #[ignore = "network"]
-async fn valorant_wiki_voice_lines_for_jett_and_kayo() {
+async fn valorant_wiki_voice_lines_for_jett_kayo_and_reyna() {
     let dirs = Dirs::new();
     let svc = live_service(&dirs);
     let agents = ContentService::bundled_agents();
-    for (i, id) in ["jett", "kay-o"].into_iter().enumerate() {
+    for (i, id) in ["jett", "kay-o", "reyna"].into_iter().enumerate() {
         if i > 0 {
             // Be gentle with the wiki (≤ 1 request per second).
             tokio::time::sleep(std::time::Duration::from_millis(1500)).await;

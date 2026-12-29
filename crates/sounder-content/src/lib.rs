@@ -59,7 +59,7 @@ mod tests;
 pub use classify::{UrlClass, classify_url, parse_web_url};
 pub use data::{FeedDocument, parse_feed_document};
 pub use freesound::freesound_sound_id;
-pub use wiki::{voice_line_key, voice_line_tags};
+pub use wiki::{voice_line_key, voice_line_misleading, voice_line_tags};
 
 /// Largest file any importer downloads (PRD: max 50 MB per clip).
 pub const MAX_DOWNLOAD_BYTES: u64 = 50 * 1024 * 1024;
@@ -182,6 +182,8 @@ pub struct ContentService {
     config: ContentConfig,
     endpoints: Endpoints,
     client: reqwest::Client,
+    /// For voice-line audio: follows redirects only within [`Endpoints::valorant_wiki_audio`].
+    wiki_audio_client: reqwest::Client,
     feed: RwLock<feed::FeedState>,
     /// `PATH` used for tool lookup (captured at construction).
     search_path: Option<OsString>,
@@ -196,12 +198,15 @@ impl ContentService {
         std::fs::create_dir_all(&config.cache_dir)?;
         std::fs::create_dir_all(&config.tools_dir)?;
         let client = http::build_client(&config.user_agent)?;
+        let endpoints = Endpoints::default();
+        let wiki_audio_client = http::build_restricted_client(&config.user_agent, &wiki::audio_prefix(&endpoints))?;
         let feed_url = config.remote_feed_url.as_deref().map(str::trim).filter(|u| !u.is_empty());
         let feed = feed::FeedState::from_cache(&config.cache_dir, feed_url);
         Ok(Self {
             config,
-            endpoints: Endpoints::default(),
+            endpoints,
             client,
+            wiki_audio_client,
             feed: RwLock::new(feed),
             search_path: std::env::var_os("PATH"),
             wiki_cache: wiki::WikiCache::default(),
@@ -210,6 +215,11 @@ impl ContentService {
 
     /// Replace the remote endpoints (tests, mirrors).
     pub fn with_endpoints(mut self, endpoints: Endpoints) -> Self {
+        match http::build_restricted_client(&self.config.user_agent, &wiki::audio_prefix(&endpoints)) {
+            Ok(client) => self.wiki_audio_client = client,
+            // Keep the old client: it only follows redirects within the old (stricter or equal) prefix.
+            Err(e) => tracing::warn!("couldn't rebuild the wiki audio client: {e}"),
+        }
         self.endpoints = endpoints;
         self
     }
@@ -268,14 +278,18 @@ impl ContentService {
     }
 
     /// The audio of one line (by [`VoiceLine::id`](sounder_model::VoiceLine)), for previews. At most
-    /// [`wiki::MAX_VOICE_LINE_BYTES`]; must be audio.
+    /// [`wiki::MAX_VOICE_LINE_BYTES`]; must be audio. Redirects are only followed within the
+    /// wiki's audio folder.
     pub async fn voice_line_audio(&self, agent: &ValorantAgent, line_id: &str) -> Result<Vec<u8>> {
         self.voice_line_audio_impl(agent, line_id).await
     }
 
-    /// Download one line into `dest_dir` with its provenance, attribution and tags.
-    pub async fn download_voice_line(&self, agent: &ValorantAgent, line_id: &str, dest_dir: &Path) -> Result<(VoiceLine, DownloadedAudio)> {
-        self.download_voice_line_impl(agent, line_id, dest_dir).await
+    /// Download `line` (as listed by [`agent_voice_lines`](Self::agent_voice_lines) for `agent`)
+    /// into `dest_dir` with its provenance, attribution and tags. The page isn't fetched again;
+    /// the line's audio URL must be under the wiki's audio folder, redirects are only followed
+    /// within it, and the download gives up after a minute.
+    pub async fn download_voice_line(&self, agent: &ValorantAgent, line: &VoiceLine, dest_dir: &Path) -> Result<DownloadedAudio> {
+        self.download_voice_line_impl(agent, line, dest_dir).await
     }
 
     /// Freesound text search (API v2), 1-based `page`, 30 per page, clips of 0–30 s.

@@ -25,9 +25,10 @@ pub const MAIN_WINDOW: &str = "main";
 /// File whose absence marks the first run (the starter pack is installed then).
 pub const SETTINGS_FILE: &str = "settings.json";
 
-/// The HTTP user agent for feeds, Freesound and downloads.
+/// The HTTP user agent for feeds, Freesound, the Valorant Wiki and downloads: the app, its
+/// version and where to reach its maintainers (API etiquette of Fandom/MediaWiki).
 pub fn user_agent() -> String {
-    format!("Sounder/{}", env!("CARGO_PKG_VERSION"))
+    format!("Sounder/{} (+https://github.com/NarendraBuilds/sounder; soundboard voice-line browser)", env!("CARGO_PKG_VERSION"))
 }
 
 /// Engine configuration for `settings` (polyphony from the playback settings, at least 1).
@@ -36,6 +37,10 @@ pub fn engine_config(settings: &Settings) -> EngineConfig {
 }
 
 /// Content service configuration rooted at `data_dir`.
+///
+/// Shipped builds have no remote feed: the source registry (and so its `enabled` kill-switch,
+/// e.g. for `valorant-wiki`) is the copy bundled with the release, and changing it needs an app
+/// update.
 pub fn content_config(data_dir: &Path) -> ContentConfig {
     ContentConfig {
         cache_dir: data_dir.join("cache"),
@@ -202,5 +207,6 @@ mod tests {
         assert_eq!(content.tools_dir, Path::new("/data").join("tools"));
         assert!(content.remote_feed_url.is_none());
         assert!(content.user_agent.starts_with("Sounder/"));
+        assert!(content.user_agent.contains("(+https://github.com/NarendraBuilds/sounder"), "{}", content.user_agent);
     }
 }

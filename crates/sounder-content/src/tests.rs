@@ -10,11 +10,17 @@ fn assert_send_sync<T: Send + Sync>() {}
 /// The Tauri layer spawns these futures on a multi-threaded runtime: they must be `Send`, and the
 /// service must be shareable behind an `Arc`.
 #[allow(dead_code, clippy::let_underscore_future)]
-fn service_futures_are_send(svc: &ContentService, tools: &ToolPaths, dir: &Path, agent: &sounder_model::ValorantAgent) {
+fn service_futures_are_send(
+    svc: &ContentService,
+    tools: &ToolPaths,
+    dir: &Path,
+    agent: &sounder_model::ValorantAgent,
+    line: &sounder_model::VoiceLine,
+) {
     assert_send_sync::<ContentService>();
     assert_send(&svc.agent_voice_lines(agent, false));
     assert_send(&svc.voice_line_audio(agent, "x"));
-    assert_send(&svc.download_voice_line(agent, "x", dir));
+    assert_send(&svc.download_voice_line(agent, line, dir));
     assert_send(&svc.explore_feed(false));
     assert_send(&svc.valorant_agents(true));
     assert_send(&svc.freesound_search("key", "boom", 1));
