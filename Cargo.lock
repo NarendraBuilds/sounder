@@ -4218,7 +4218,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-content"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "reqwest",
  "rustls",
@@ -4236,7 +4236,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-desktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "crossbeam-channel",
@@ -4267,7 +4267,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-dsp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ebur128",
  "nnnoiseless",
@@ -4280,7 +4280,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cpal",
  "crossbeam-channel",
@@ -4295,7 +4295,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-library"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "hex",
  "hound",
@@ -4318,7 +4318,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-model"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4327,7 +4327,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-platform"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "hostname",
  "if-addrs 0.16.0",
@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "sounder-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "axum-server",
