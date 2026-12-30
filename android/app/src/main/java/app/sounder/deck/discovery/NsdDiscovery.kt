@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.ArrayDeque
-import java.util.concurrent.Executors
 
 /**
  * mDNS discovery of Sounder desktops via [NsdManager]. Collecting [servers] runs discovery; cancelling the
@@ -30,7 +29,6 @@ class NsdDiscovery(context: Context) {
             return@callbackFlow
         }
         val multicast = acquireMulticastLock()
-        val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "sounder-nsd").apply { isDaemon = true } }
         val lock = Any()
         var found = emptyList<DiscoveredServer>()
         var closed = false
@@ -44,7 +42,7 @@ class NsdDiscovery(context: Context) {
         }
 
         val resolver: Resolver = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            CallbackResolver(nsd, executor, ::publish)
+            CallbackResolver(nsd, ::publish)
         } else {
             LegacyResolver(nsd, ::publish)
         }
@@ -88,7 +86,6 @@ class NsdDiscovery(context: Context) {
                 }
             }
             resolver.close()
-            executor.shutdown()
             try {
                 multicast?.release()
             } catch (_: RuntimeException) {
@@ -113,13 +110,20 @@ class NsdDiscovery(context: Context) {
         fun close()
     }
 
-    /** Android 14+: one live ServiceInfoCallback per service. */
+    /**
+     * Android 14+: one live ServiceInfoCallback per service.
+     *
+     * Callbacks run directly on NsdManager's own handler thread (like the discovery listener). NsdManager keeps
+     * dispatching to the executor after `unregisterServiceInfoCallback` returns (`onServiceInfoCallbackUnregistered`
+     * arrives asynchronously), so an executor that is shut down when discovery stops makes NsdManager's thread
+     * throw `RejectedExecutionException` and kills the app. A direct executor has no lifetime to get wrong.
+     */
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private class CallbackResolver(
         private val nsd: NsdManager,
-        private val executor: java.util.concurrent.Executor,
         private val publish: ((List<DiscoveredServer>) -> List<DiscoveredServer>) -> Unit,
     ) : Resolver {
+        private val executor = java.util.concurrent.Executor { it.run() }
         private val callbacks = HashMap<String, NsdManager.ServiceInfoCallback>()
 
         override fun resolve(info: NsdServiceInfo) {
